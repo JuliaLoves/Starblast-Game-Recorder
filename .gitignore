@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.sbrec
+*.sbrec.part
+*.sbrec.jsonl
+demo_v1.json
+*_report.html
+clips/
+node_modules/
+.venv/
