@@ -281,6 +281,43 @@ class PlaybackTests(unittest.TestCase):
         self.assertFalse(PB.simulate_v1(self.rec, seek_to_ms=10000).seek_state_ok)
         self.assertTrue(PB.simulate_v2(self.rec, seek_to_ms=10000).seek_state_ok)
 
+    META = {"format": "sbrec", "v": 2, "name": "t",
+            "bootstrap": True, "started_at": 0}
+
+    def test_reconnect_is_not_tick_reset(self):
+        """Переподключение (новый welcome, тики с нуля) — не «скачок назад»."""
+        def seg(t0, ticks):
+            frames = [R.Frame(t0, 'in', 'txt',
+                              '{"name":"welcome","data":{"player_id":1}}',
+                              dict())]
+            for i, tk in enumerate(ticks):
+                data = P.encode_batch([P.encode_ship_status(
+                    1, server_tick=tk, last_tick=tk, x=float(i), y=1.0)])
+                frames.append(R.Frame(t0 + 50 * (i + 1), 'in', 'bin',
+                                      data, dict()))
+            return frames
+
+        # одна сессия без реконнекта: тики 1000..1019
+        one = R.Recording(dict(self.META), seg(0.0, range(1000, 1020)),
+                          [], [], "", "sbrec")
+        self.assertTrue({c.name: c for c in PB.validate(one)}
+                        ["server_ticks"].ok)
+
+        # две сессии: после welcome тики снова с 1000 — тоже валидно
+        two = R.Recording(dict(self.META),
+                          seg(0.0, range(1000, 1020)) +
+                          seg(1200.0, range(1000, 1020)),
+                          [], [], "", "sbrec")
+        checks = {c.name: c for c in PB.validate(two)}
+        self.assertTrue(checks["server_ticks"].ok,
+                        checks["server_ticks"].message)
+
+        # а внутри одной сессии скачок назад по-прежнему ловится
+        bad = R.Recording(dict(self.META),
+                          seg(0.0, [1000, 1100, 1050]), [], [], "", "sbrec")
+        self.assertFalse({c.name: c for c in PB.validate(bad)}
+                         ["server_ticks"].ok)
+
     def test_validate_flags_missing_bootstrap(self):
         mid = self.rec.slice(6000, 12000)
         checks = {c.name: c for c in PB.validate(mid)}

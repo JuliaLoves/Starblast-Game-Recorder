@@ -408,6 +408,7 @@
             const info = readText(text);
             if (info.kind === 'control') {
                 if (info.name === 'welcome') {
+                    this.meta.bootstrap = true;
                     this.meta.mode = this.meta.mode ||
                         (info.data && info.data.mode && (info.data.mode.id ||
                             info.data.mode)) || null;
@@ -994,6 +995,7 @@
         },
 
         async serialize(obj, compress) {
+            if (compress === undefined) compress = CFG.compress;
             // служебное поле не пишем в файл
             let rawBytes = obj.__rawBytes || 0;
             const clean = Object.assign({}, obj);
@@ -1052,17 +1054,27 @@
 
     class FakeSocket {
         constructor(url) {
-            this.url = url;
-            this.readyState = 0;         // CONNECTING
-            this.bufferedAmount = 0;
-            this.extensions = '';
-            this.protocol = '';
-            this.binaryType = 'arraybuffer';
+            // ВАЖНО: у нативного WebSocket.prototype поля url/readyState/
+            // bufferedAmount/extensions/protocol — getter'ы без setter'а, а
+            // класс исполняется в strict mode. Простое присваивание бросает
+            // TypeError, поэтому объявляем собственные свойства.
+            const own = (obj, key, value) => Object.defineProperty(obj, key, {
+                value, writable: true, configurable: true, enumerable: true,
+            });
+            own(this, 'url', url);
+            own(this, 'readyState', 0);         // CONNECTING
+            own(this, 'bufferedAmount', 0);
+            own(this, 'extensions', '');
+            own(this, 'protocol', '');
+            own(this, 'binaryType', 'arraybuffer');
             this._listeners = new Map();
-            this.onopen = null;
-            this.onmessage = null;
-            this.onclose = null;
-            this.onerror = null;
+            // onopen/onmessage/onclose/onerror у нативного WebSocket — тоже
+            // accessor'ы с brand-check: присваивание бросает Illegal invocation,
+            // поэтому объявляем собственные поля (они и перекрывают прототип).
+            own(this, 'onopen', null);
+            own(this, 'onmessage', null);
+            own(this, 'onclose', null);
+            own(this, 'onerror', null);
             this.__sbrecMuted = true;    // чтобы не записывать самих себя
             this._closed = false;
             this._openedAt = nowMs();
@@ -2049,8 +2061,11 @@
         UI.setVisible(firstRun ? true : store.load('uiVisible', false));
         if (firstRun) UI.notice('Первый запуск: запись уже идёт. Shift+R — панель, Shift+C — клип');
 
-        // восстановление после перезагрузки для реплея/перемотки
+        // восстановление после перезагрузки для реплея/перемотки.
+        // Флаг ОДНОРАЗОВЫЙ: если вкладку закрыли, следующий заход должен
+        // играть нормально, а не запускать старый реплей.
         const armed = store.load('replayArmed', false);
+        if (armed) store.save('replayArmed', false);
         if (armed) {
             Idb.loadReplay().then((rec) => {
                 if (!rec) {
@@ -2092,6 +2107,7 @@
         clips: ClipStore,
         cfg: CFG,
         importFromText,
+        importFile,
         save: (o) => Saver.save(o),
         version: VERSION,
     };

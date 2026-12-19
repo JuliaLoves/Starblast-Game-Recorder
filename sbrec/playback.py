@@ -305,10 +305,17 @@ def validate(rec: Recording) -> List[Check]:
         "таймстемпы монотонны" if monotonic else "таймстемпы идут назад",
         "использовать performance.now() и очередь с seq-номерами")
 
-    # tick sanity inside ship status packets
+    # tick sanity inside ship status packets.
+    # Переподключение в игре начинает новую сессию (новый welcome) — тики
+    # сбрасываются, это нормально, поэтому считаем их отдельно по сегментам.
     last_tick: Dict[int, int] = {}
     back = 0
     for f in in_frames:
+        if f.k == "txt":
+            info = P.decode_text(str(f.data))
+            if info.get("kind") == "control" and info.get("name") == "welcome":
+                last_tick = {}
+            continue
         if f.k != "bin":
             continue
         for pk in P.decode_binary(f.bytes()):

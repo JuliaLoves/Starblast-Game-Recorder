@@ -2,7 +2,7 @@
 PY ?= python3
 NODE_MODULES ?= /tmp/js/node_modules
 
-.PHONY: test test-py test-js lint demo report clean
+.PHONY: test test-py test-js test-browser lint demo report clean
 
 test: test-py test-js
 
@@ -12,6 +12,10 @@ test-py:
 test-js:
 	NODE_PATH=$(NODE_MODULES) node tests/js/harness.js
 	NODE_PATH=$(NODE_MODULES) node tests/js/legacy_compare.js
+
+# настоящий Chromium (puppeteer-core): запись, реплей, реконнект, пауза/seek
+test-browser:
+	NODE_PATH=$(NODE_MODULES) node tests/browser/run.js
 
 lint:
 	node --check Recorder.js
@@ -29,3 +33,4 @@ report:
 clean:
 	rm -rf __pycache__ sbrec/__pycache__ tests/__pycache__ demo.sbrec \
 	    demo_v1.json demo_report.html clips
+	rm -rf $${SBREC_OUT_DIR:-/tmp/sbrec-e2e}

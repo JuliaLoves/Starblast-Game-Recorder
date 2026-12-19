@@ -116,13 +116,16 @@ python -m sbrec analyze real.sbrec --html real.html
 ## Проверка качества
 
 ```bash
-# Python: 34 теста — протокол, форматы, анализ, моменты, клипы, модель реплея, WS
+# Python: 35 тестов — протокол, форматы, анализ, моменты, клипы, модель реплея, WS
 python3 -m unittest discover -s tests -v
 
-# JS: реальный прогон юзерскрипта под jsdom
+# JS: прогон юзерскрипта под jsdom (быстрый уровень)
 npm i jsdom --prefix /tmp/js
 NODE_PATH=/tmp/js/node_modules node tests/js/harness.js
 NODE_PATH=/tmp/js/node_modules node tests/js/legacy_compare.js
+
+# E2E: настоящий Chromium + HTTPS/WSS-риг на доменах starblast.io (61 проверка)
+make test-browser
 ```
 
 `harness.js` подставляет игровой WebSocket, записывает поток, сохраняет файл,
@@ -131,7 +134,34 @@ NODE_PATH=/tmp/js/node_modules node tests/js/legacy_compare.js
 бинарных пакетов. `legacy_compare.js` показывает на цифрах, что было не так
 в 1.8.8 (двойная доставка, утечка обработчика, накопление подписок).
 
-Тесты — единственный способ доверять изменениям: `make test` запускает всё.
+Тесты — единственный способ доверять изменениям: `make test` запускает всё
+(Python + jsdom), `make test-browser` — прогон в настоящем браузере.
+
+### Проверено в настоящем Chromium
+
+`make test-browser` поднимает настоящий Chromium (`HeadlessChrome`), отдаёт
+«сайт» по HTTPS с реальным TLS-хендшейком и игровой сервер по WSS — на тех же
+доменах, что в игре (`starblast.io`, `eu-11.starblast.io`, через
+`--host-resolver-rules`). Клиент играет по настоящему протоколу Starblast, а
+запись и реплей идут тем же кодом, что и в бою.
+
+**61/61 проверка зелёная**: запись (`arraybuffer` и `blob`) — 16+16, реплей —
+9+9, реконнект — 5, пауза/перемотка через `reload`+IndexedDB — 6. В том числе:
+файл действительно gzip, Python читает его и не находит ошибок, приватность
+(`ecp_key`, `steamid`) вычищена, реплей доставляет ровно столько кадров,
+сколько записано, и **не открывает ни одного реального соединения**.
+
+Настоящий движок сразу нашёл то, чего не видел jsdom: `getter`-only свойства и
+`Illegal invocation` на accessor'ах `WebSocket.prototype` в `FakeSocket`, потерю
+`CFG.compress` в `serialize()` (файл выходил plain JSON — вшестеро больше),
+невыставленный `meta.bootstrap`, а также автозапуск реплея вместо игры из-за
+оставшегося флага `replayArmed`. Все исправлено.
+
+Оговорка: настоящий `https://starblast.io/` из этой песочницы недоступен
+(сеть закрыта), поэтому «настоящий сайт» эмулируется на тех же доменах с тем же
+протоколом — это максимум без сетевого доступа. На машине с интернетом
+достаточно поставить юзерскрипт и сыграть матч. Подробности и переменные
+окружения — `tests/browser/README.md`.
 
 ---
 
@@ -156,6 +186,9 @@ tests/
   test_all.py                Python-тесты
   js/harness.js              прогон юзерскрипта под jsdom
   js/legacy_compare.js       измерение дефектов 1.8.8
+  browser/mock_site.py       HTTPS+WSS риг на доменах starblast.io
+  browser/run.js             E2E в настоящем Chromium (61 проверка)
+  browser/rec_query.py       запросы к записанному .sbrec
 docs/
   ANALYSIS.md                разбор 1.8.8 в реальной игре + что изменено
   PROTOCOL.md                протокол Starblast.io
