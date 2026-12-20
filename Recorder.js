@@ -1969,17 +1969,18 @@
  margin:0}
 #sbrec-ui .num{width:48px;background:#0a1a13;border:1px solid var(--line2);color:#d8f2e4;
  border-radius:5px;padding:1px 4px;font:10.5px ui-monospace;pointer-events:auto}
-#sbrec-ui .note{margin-top:1px;font-size:10px;line-height:1.35;color:#7fa694;
- min-height:13px;pointer-events:none;overflow:hidden;text-overflow:ellipsis}
+#sbrec-ui .note{margin:1px 0;font-size:10px;line-height:1.4;color:#7fa694;
+ min-height:13px;pointer-events:none;overflow:hidden;text-overflow:ellipsis;
+ white-space:nowrap}
 #sbrec-ui .note.warn{color:#ffd7a0}
 #sbrec-ui .note.err{color:#ffbdbd}
-#sbrec-toast{position:fixed;right:12px;bottom:14px;z-index:2147483001;max-width:300px;
+#sbrec-toast{position:fixed;left:50%;bottom:18px;z-index:2147483001;max-width:min(360px,72vw);
  display:flex;align-items:center;gap:8px;padding:8px 11px;border-radius:10px;
  background:rgba(8,20,14,.96);border:1px solid #2b7d52;color:#e6fff2;
  box-shadow:0 8px 24px rgba(0,0,0,.5);font:12px/1.35 Inter,system-ui,sans-serif;
- opacity:0;transform:translateY(8px);pointer-events:none;
+ opacity:0;transform:translateX(-50%) translateY(8px);pointer-events:none;
  transition:opacity .16s,transform .16s}
-#sbrec-toast.on{opacity:1;transform:none}
+#sbrec-toast.on{opacity:1;transform:translateX(-50%)}
 #sbrec-toast .ic{display:flex;font-size:15px;line-height:1}
 #sbrec-toast .ic .ri,#sbrec-toast .ic .ic{font-size:15px;width:15px;height:15px}
 #sbrec-toast .tx{display:flex;flex-direction:column;gap:1px;min-width:0}
@@ -2015,9 +2016,8 @@
       title="Импорт записи (или перетащить файл)"></button>
     <button class="b" id="sbrec-replay" data-ic="play"
       title="Реплей записи (F9)"></button>
-    <span class="sp" style="flex:1"></span>
-    <span class="note" id="sbrec-msg"></span>
   </div>
+  <div class="note" id="sbrec-msg" title=""></div>
   <div class="meta">
     <span><b id="sbrec-fr">0</b> кдр</span>
     <span><b id="sbrec-sz">0 КБ</b></span>
@@ -2325,11 +2325,9 @@
                 '<span class="tx"><span>' + this.esc(o.label || '') + '</span>' +
                 (o.detail ? '<small>' + this.esc(o.detail) + '</small>' : '') +
                 '</span>';
-            // не наезжаем на панель
-            const r = this.el ? this.el.getBoundingClientRect() : null;
-            const room = r && r.width > 60 && innerWidth > 560 &&
-                r.right > innerWidth - 80;
-            el.style.right = (room ? Math.round(innerWidth - r.left + 12) : 12) + 'px';
+            // тост снизу по центру: в игре там пусто, а табло и мини-карта
+            // (правый верх/низ) остаются видны
+            el.style.left = '50%';
             clearTimeout(this._toastT);
             this._toastT = setTimeout(() => el.classList.remove('on'),
                 kind === 'err' ? 4200 : 2400);
@@ -2342,6 +2340,7 @@
             const el = this.$('sbrec-msg');
             if (!el) return;
             el.textContent = text;
+            el.title = text;
             el.classList.toggle('warn', kind === 'warn');
             el.classList.toggle('err', kind === 'err');
             clearTimeout(this._noteT);
@@ -2390,8 +2389,11 @@
             if (!buf) return;
             const t = fmtClock(Session_.ring.durationMs);
             buf.textContent = t;
-            this.$('sbrec-fr').textContent = Session_.ring.frames.length;
-            this.$('sbrec-sz').textContent = fmtBytes(Session_.ring.bytes);
+            // во время реплея буфер не растёт — не показываем нули, которые
+            // выглядят как поломка
+            const rec = Replay.state === 'idle';
+            this.$('sbrec-fr').textContent = rec ? Session_.ring.frames.length : '—';
+            this.$('sbrec-sz').textContent = rec ? fmtBytes(Session_.ring.bytes) : '—';
             this.$('sbrec-k').textContent = c.kills;
             this.$('sbrec-d').textContent = c.deaths;
             const st = this.$('sbrec-note');
