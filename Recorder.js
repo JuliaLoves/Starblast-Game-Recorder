@@ -2,7 +2,7 @@
 // @name            Starblast Game Recorder
 // @name:ru         Starblast Game Recorder
 // @namespace       https://greasyfork.org/ru/users/1252274-julia1233
-// @version         2.2.0
+// @version         2.0.1
 // @description     Recording + faithful replay of Starblast.io (clips, highlights, protocol-aware)
 // @description:ru  Запись и достоверное воспроизведение Starblast.io: клипы, авто-моменты, понимание протокола
 // @author          Julia1233
@@ -16,7 +16,7 @@
 // ==/UserScript==
 
 /*
- * Starblast Game Recorder 2.2.0
+ * Starblast Game Recorder 2.0.1
  * Copyright (c) 2025 Julia1233
  *
  * This program is free software: you can redistribute it and/or modify it
@@ -25,66 +25,45 @@
  * any later version.
  *
  * ---------------------------------------------------------------------------
- * КАК ПОЛЬЗОВАТЬСЯ
+ * USAGE
  *
- *   1. Tampermonkey → «Создать новый скрипт» → вставить этот файл →
- *      сохранить.
- *   2. Открыть https://starblast.io/ — запись уже идёт, кольцевой буфер
- *      работает без кнопки Start: клип можно достать уже после боя.
- *   3. Панель: ~ (или F2), клип за последние N секунд — F3, начать запись
- *      с этого момента — F4, реплей импортированной записи — F9 (игра
- *      стартует сама). Файл можно и просто перетащить в окно.
- *   4. Настройки (длина буфера, пре-ролл, авто-клипы, маскировка имён,
- *      gzip, оффлайн-лобби) — в панели, хранятся в localStorage.
+ *   1. Tampermonkey -> "Create a new script" -> paste this file -> save.
+ *   2. Open https://starblast.io/ - recording already runs: the ring buffer
+ *      keeps the last minutes, so a clip can be taken after the fight.
+ *   3. Panel: ~ (or F2), clip of the last N seconds - F3, start recording
+ *      from here - F4, replay the loaded recording - F9 (the game starts
+ *      itself). A recording file can also be dropped onto the page.
+ *   4. Settings (buffer size, pre-roll, auto clips, name masking, gzip,
+ *      offline lobby, password) live in the panel, stored in localStorage.
  *
- * Горячие клавиши выбраны по коду игры: Shift (смена вторичного оружия),
- * Ctrl (RCS), Alt (огонь вторичным), R/C/V/U/W/Z/Tab/Esc и цифры заняты,
- * поэтому все сочетания без модификаторов: ~, F2, F3, F4, F9.
+ * Hotkeys respect the game's own bindings: Shift (secondary weapon),
+ * Ctrl (RCS), Alt (fire secondary), R/C/V/U/W/Z/Tab/Esc and the number row
+ * are taken, so no modifiers are used at all: ~, F2, F3, F4, F9.
  *
- * Файл самодостаточен: зависимостей нет, используется только то, что уже
- * есть в браузере (WebSocket, CompressionStream, IndexedDB, Blob).
+ * Self-contained: no dependencies, only browser APIs (WebSocket,
+ * CompressionStream, IndexedDB, Blob, WebCrypto).
  *
- * ---------------------------------------------------------------------------
- * ЧТО ИЗМЕНИЛОСЬ ПО СРАВНЕНИЮ С 1.8.8 (кратко)
+ * DESIGN NOTES
  *
- * 1. Бинарные кадры больше не превращаются в Blob: сохраняется исходный
- *    ArrayBuffer, а при воспроизведении тип данных подбирается под
- *    socket.binaryType. Blob-конвертация ломала порядок и типы.
- * 2. Порядок кадров гарантирован: каждому кадру выдаётся seq-номер, а Blob'ы
- *    разворачиваются в ArrayBuffer через очередь, не перемешивая поток.
- * 3. Запись идёт всегда (кольцевой буфер): клип можно сохранить уже после
- *    боя — пре-ролл по умолчанию 30 с. Раньше надо было нажать Start заранее,
- *    и первые пакеты (welcome/entered) терялись.
- * 4. Воспроизведение ждёт настоящий join от клиента и только потом отдаёт
- *    запись: welcome приходит после ojct:4, как в реальной игре.
- * 5. Каждый пакет доставляется ровно один раз (в 1.8.8 обработчик вызывался
- *    дважды: через listeners и через onmessage).
- * 6. Пауза и смена скорости не «догоняют» поток: позиция считается по
- *    абсолютному времени, epoch пересчитывается.
- * 7. Перемотка возможна только через перезапуск с keyframe + ускоренную
- *    перемотку: поток дельта-кодирован, «прыжок» без состояния невозможен.
- *    UI делает это автоматически (reload + fast-forward).
- * 8. Понимание протокола: в записи распознаются убийства/смерти/уровни/
- *    пришельцы/чат, из них строятся моменты и авто-клипы.
- * 9. Приватность: из join-кадра вычищаются ecp_key, ecp_custom, steamid.
- * 10. Формат sbrec v2: base64 + gzip (в 3–5 раз меньше), метаданные,
- *     обратная совместимость импорта v1.
- *
- * 2.1 — интерфейс: панель переработана, сообщения стали человеческими
- * (иконка + суть + подробность, разные виды для успеха/предупреждения/
- * ошибки), оверлей drag&drop, режим уменьшенной анимации.
- *
- * 2.2 — запись с любого момента и автозапуск реплея:
- *   • «с этого момента» (F4): буфер обрезается по текущему кадру, тайминг
- *     начинается с нуля, а кадры входа (join/welcome/entered) сохраняются
- *     отдельно и подмешиваются в файл — иначе реплей не вошёл бы в мир;
- *   • реплей сам открывает запись: находит и нажимает «Играть» (и карточку
- *     режима в лобби), а лобби на время реплея работает без сети;
- *   • интерфейс минималистичный и сворачивается в пилюлю: при pointer lock
- *     он прозрачный и click-through, чтобы не мешать бою мышью;
- *   • иконки — Remix Icon с CDN jsDelivr, с встроенным SVG-фолбэком;
- *   • горячие клавиши не конфликтуют с игрой: ~/F2, F3, F4, F9.
- * ---------------------------------------------------------------------------
+ *   - Frames are stored exactly as they arrive (ArrayBuffer, never a Blob),
+ *     so a replay reproduces byte order and types.
+ *   - Every frame gets a seq number; Blob frames are unwrapped through a queue
+ *     that preserves order instead of interleaving.
+ *   - Recording never stops: the ring buffer is trimmed by time and size, and
+ *     the boot frames (join/welcome/entered) are kept aside so a clip that
+ *     started mid-battle still replays into the world.
+ *   - Replay waits for the real client join and only then serves the file,
+ *     exactly like the server does (welcome after ojct:4).
+ *   - Each packet is delivered once: the recorder listens on its own handler
+ *     instead of wrapping the game's callbacks.
+ *   - Pause/speed never "catch up" - position comes from an absolute clock and
+ *     the epoch is recomputed. Seek is reload + fast-forward to a keyframe,
+ *     because the stream is delta coded.
+ *   - Protocol awareness (kills, deaths, levels, aliens, chat) produces marks
+ *     and auto clips.
+ *   - Privacy: ecp_key / ecp_custom / steamid are stripped from the join frame;
+ *     an optional password encrypts the saved file (AES-GCM + PBKDF2).
+ *   - Format sbrec v2: base64 + gzip, metadata, v1 import compatibility.
  */
 
 (function () {
@@ -94,10 +73,10 @@
     window.__sbrec2 = {};
 
     /* =====================================================================
-     * 0. УТИЛИТЫ
+     * 0. UTILITIES
      * ================================================================== */
 
-    const VERSION = '2.2.0';
+    const VERSION = '2.0.1';
     const LOGP = '%c[SBREC]';
     const LOGC = 'color:#37f28d;font-weight:bold';
     const log = (...a) => console.log(LOGP, LOGC, ...a);
@@ -106,16 +85,16 @@
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
     const CFG = {
-        ringMs: 120000,          // сколько секунд держим в кольцевом буфере
+        ringMs: 120000,          // ring buffer length, ms
         maxBytes: 192 * 1024 * 1024,
-        autoClipOnKill: true,    // авто-клип при убийстве/смерти/уровне
-        autoClipScore: 40,       // минимальный «вес» события
-        preRoll: 12,             // секунд до события в авто-клипе
-        postRoll: 6,             // секунд после
-        mouseHz: 20,             // частота записи mousemove
-        maskNames: false,        // заменять имена игроков на player#N
-        compress: true,          // gzip при сохранении
-        offlineLobby: false,     // подменять simstatus.json для оффлайн-реплея
+        autoClipOnKill: true,    // auto clip on kill/death/level-up
+        autoClipScore: 40,       // minimal event weight for an auto clip
+        preRoll: 12,             // seconds kept before the event
+        postRoll: 6,             // seconds after the event
+        mouseHz: 20,             // mousemove sampling rate
+        maskNames: false,        // replace player names with player#N
+        compress: true,          // gzip the saved file
+        offlineLobby: false,     // stub simstatus.json so the lobby works offline
         blockInputOnReplay: true,
         recordInput: true,
     };
@@ -189,11 +168,77 @@
         } catch (e) { return null; }
     }
 
-    /* =====================================================================
-     * 1. ПРОТОКОЛ — мини-кодек (только то, что нужно записи)
+    /*
+     * Optional password protection.
      *
-     * Все числа little-endian, первый байт — тип пакета.
-     * 255 — контейнер: [uint8 len][len байт пакета]... (рекурсивно)
+     * AES-GCM with a PBKDF2-SHA-256 key (250k iterations), random salt and IV
+     * per save. The payload is the usual recording JSON (gzipped when possible),
+     * wrapped into a small envelope that still starts with "format": "sbrec",
+     * so import can tell an encrypted file from a plain one and ask for the
+     * password only then. The password is never stored anywhere.
+     */
+    const ENC = {
+        iter: 250000,
+        async key(pass, salt, iter, usage) {
+            const base = await crypto.subtle.importKey(
+                'raw', new TextEncoder().encode(pass),
+                { name: 'PBKDF2' }, false, ['deriveKey']);
+            return crypto.subtle.deriveKey({
+                name: 'PBKDF2', salt, iterations: iter || this.iter,
+                hash: 'SHA-256',
+            }, base, { name: 'AES-GCM', length: 256 }, false, [usage]);
+        },
+
+        /** text -> envelope object (ready to be JSON.stringify'd). */
+        async seal(text, pass) {
+            if (!crypto || !crypto.subtle) throw new Error('нет WebCrypto');
+            const raw = new TextEncoder().encode(text);
+            const packed = await gzipBytes(raw);
+            const body = packed && packed.length < raw.length ? packed : raw;
+            const salt = crypto.getRandomValues(new Uint8Array(16));
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const key = await this.key(pass, salt, this.iter, 'encrypt');
+            const ct = await crypto.subtle.encrypt(
+                { name: 'AES-GCM', iv }, key, body);
+            return {
+                format: 'sbrec', v: 2,
+                enc: {
+                    alg: 'AES-GCM', kdf: 'PBKDF2', hash: 'SHA-256',
+                    iter: this.iter, salt: b64(salt), iv: b64(iv),
+                    gz: body !== raw,
+                },
+                data: b64(new Uint8Array(ct)),
+            };
+        },
+
+        /** envelope object -> text (throws on a wrong password). */
+        async open(env, pass) {
+            if (!crypto || !crypto.subtle) throw new Error('нет WebCrypto');
+            const e = env.enc || {};
+            const key = await this.key(pass, unb64(e.salt || ''),
+                Number(e.iter) || this.iter, 'decrypt');
+            let plain;
+            try {
+                plain = await crypto.subtle.decrypt(
+                    { name: 'AES-GCM', iv: unb64(e.iv || '') },
+                    key, unb64(env.data || ''));
+            } catch (err) {
+                throw new Error('Неверный пароль или файл повреждён');
+            }
+            let bytes = new Uint8Array(plain);
+            if (e.gz) {
+                const un = await gunzipBytes(bytes);
+                if (un) bytes = un;
+            }
+            return new TextDecoder().decode(bytes);
+        },
+    };
+
+    /* =====================================================================
+     * 1. PROTOCOL - mini codec (only what a recording needs)
+     *
+     * All numbers are little-endian, the first byte is the packet type.
+     * 255 is a container: [uint8 len][len bytes of packet]... (recursive)
      * ================================================================== */
 
     const PT = {
@@ -331,7 +376,7 @@
     }
 
     /* =====================================================================
-     * 2. ХРАНИЛИЩЕ: кольцевой буфер кадров + счётчики + метки
+     * 2. STORAGE: ring buffer of frames, counters and marks
      * ================================================================== */
 
     let frameSeq = 0;
@@ -340,8 +385,8 @@
         constructor() {
             this.frames = [];
             this.bytes = 0;
-            this.startMs = null;      // performance.now первого кадра
-            this.t0 = null;           // монотонная метка старта сессии
+            this.startMs = null;      // performance.now of the first frame
+            this.t0 = null;           // monotonic timestamp of the session start
         }
         reset() {
             this.frames = [];
@@ -377,7 +422,7 @@
             const dropped = this.frames.length - kept.length;
             this.frames = kept;
             this.bytes = bytes;
-            // сдвигаем базу, чтобы новые кадры продолжали счёт с нуля
+            // move the base so new frames keep counting from zero
             if (this.t0 !== null) this.t0 += t;
             return dropped;
         }
@@ -393,8 +438,8 @@
                 dropped++;
             }
             if (dropped && this.frames.length) {
-                // пере-базируем, чтобы t начинался с 0 у живого окна;
-                // на сколько сдвинулись кадры, сообщаем наружу (метки!)
+                // re-base so the live window starts at t=0; the shift is
+                // reported to the outside world so marks can follow it
                 const base = this.frames[0].t;
                 if (base > 0) {
                     for (const f of this.frames) f.t -= base;
@@ -434,8 +479,8 @@
             this.socketInfo = null;
             this.pendingClips = new Map();
             this._mouseAt = 0;
-            // кадры входа в мир (join/welcome/entered) — чтобы запись,
-            // начатая посреди боя, всё равно проигрывалась
+            // boot frames (join/welcome/entered) are kept aside: a clip that
+            // started mid-battle must still replay into the world
             this.bootstrapFrames = [];
         }
 
@@ -448,9 +493,9 @@
         }
 
         /**
-         * Начать запись с текущего момента: всё, что было до него, выбрасывается,
-         * тайминг начинается с нуля. Кадры входа в мир сохраняются отдельно и
-         * подмешиваются при сохранении — иначе реплей не вошёл бы в игру.
+         * Start recording from the current moment: everything before is
+         * dropped and timing restarts at zero. Boot frames are kept aside and
+         * injected on save, otherwise the replay could not enter the game.
          */
         startHere() {
             if (!this.ring.frames.length) {
@@ -745,12 +790,12 @@
     }
 
     /* =====================================================================
-     * 3. ПЕРЕХВАТ WebSocket
+     * 3. WebSocket INTERCEPTION
      *
-     * Ключевой принцип: страницу не трогаем. Вешаем СВОЙ нативный слушатель
-     * 'message' на сокет (до/независимо от обработчиков игры) и подменяем
-     * только send/close на уровне экземпляра. Никаких обёрток вокруг чужих
-     * колбэков — значит нет двойной доставки и утечек.
+     * Key principle: never touch the page. We add our own native 'message'
+     * listener on the socket (independent of the game's handlers) and replace
+     * only send/close on the instance. No wrapping of foreign callbacks means
+     * no double delivery and no leaks.
      * ================================================================== */
 
     const NativeWS = window.WebSocket;
@@ -764,8 +809,8 @@
     const Session_ = new Session();
     const sockets = new WeakMap();
 
-    // Объявляем заранее (var): WebSocket может быть создан раньше, чем
-    // выполнится присваивание объекта Replay ниже по файлу.
+    // Declared early (var): a WebSocket may be created before the Replay
+    // object below is assigned.
     var Replay;
     let REPLAY_WANTED = store.load('replayArmed', false);
     const fakeSockets = [];
@@ -792,8 +837,8 @@
     }
 
     /**
-     * Порядок кадров при Blob: ответ приходит асинхронно, поэтому складываем
-     * в map «seq -> кадр» и отдаём строго по порядку flushUpTo().
+     * Blob frames arrive asynchronously, so they are stored in a map
+     * "seq -> frame" and flushed strictly in order by flushUpTo().
      */
     function enqueueBlob(st, seq, blob, cb) {
         const item = { seq, ready: false };
@@ -813,7 +858,7 @@
         const st = socketState(ws, url);
         if (!st.game) return st;
 
-        // 1) свой слушатель, не зависящий от кода игры
+        // 1) our own listener, independent of the game code
         NativeAdd.call(ws, 'open', () => {
             st.open = true;
             Session_.connected = true;
@@ -845,7 +890,7 @@
             }
         });
 
-        // 2) подмена send на уровне экземпляра (не глобально)
+        // 2) send replaced on the instance, not globally
         try {
             Object.defineProperty(ws, 'send', {
                 configurable: true,
@@ -896,7 +941,7 @@
     window.WebSocket = FakeWSWrapper;
 
     /* =====================================================================
-     * 4. ЛОКАЛЬНЫЙ ВВОД (для оверлея и «человеческого» понимания записи)
+     * 4. LOCAL INPUT (for the overlay and for understanding a recording)
      * ================================================================== */
 
     function setupInputCapture() {
@@ -924,8 +969,8 @@
             if (!record()) return;
             Session_.addInput('wheel', { dy: Math.sign(e.deltaY) });
         }, { capture: true, passive: true });
-        // В игре включён pointer lock: реальное движение приходит как movementX/Y,
-        // clientX/Y при этом заморожены — пишем именно movement.
+        // The game holds pointer lock: real motion comes as movementX/Y while
+        // clientX/Y stay frozen, so movement is what gets recorded.
         document.addEventListener('mousemove', (e) => {
             if (!record()) return;
             const t = nowMs();
@@ -944,9 +989,9 @@
             });
         });
 
-        // Во время реплея живой ввод не должен «драться» с записанным миром:
-        // гасим события, пришедшие от пользователя, но только на канвасе,
-        // чтобы панель и хоткеи продолжали работать.
+        // During a replay live input must not fight the recorded world: user
+        // events are swallowed on the canvas only, the panel and hotkeys keep
+        // working.
         const shield = (e) => {
             if (!e.isTrusted || !CFG.blockInputOnReplay) return;
             if (Replay && (Replay.state === 'playing' || Replay.state === 'ff')) {
@@ -966,7 +1011,7 @@
     }
 
     /* =====================================================================
-     * 5. СОХРАНЕНИЕ (формат sbrec v2, обратная совместимость c v1 при импорте)
+     * 5. SAVING (sbrec v2 format, v1 import compatibility)
      * ================================================================== */
 
     const ClipStore = {
@@ -1020,9 +1065,9 @@
                 }
                 frames.push(out);
             }
-            // Запись могла начаться посреди боя (кнопка «с этого момента»):
-            // тогда в окне нет welcome/entered, и реплей не вошёл бы в игру.
-            // Добавляем сохранённые кадры входа в начало и сдвигаем остальные.
+            // The clip may have started mid-battle ("record from here"), so
+            // there is no welcome/entered in the window and the replay would
+            // not enter the game. Boot frames are prepended, the rest shifted.
             if (!frames.some(f => f.k === 'txt' && f.d === 'in' &&
                 /welcome/.test(f.s || ''))) {
                 const boot = Session_.bootstrapFrames || [];
@@ -1043,8 +1088,8 @@
             const marks = Session_.marks
                 .filter(m => m.t >= t0 && m.t <= t1 && m.weight > 0)
                 .map(m => ({ t: m.t - t0, kind: m.kind, label: m.label }));
-            // признак «запись началась до входа в игру»: без welcome/entered
-            // реплей не сможет привязать локальный корабль
+            // "recording started before joining": without welcome/entered the
+            // replay cannot bind the local ship
             let bootstrap = false;
             for (const f of frames) {
                 if (f.k === 'txt' && f.d === 'in' && /welcome/.test(f.s || '')) {
@@ -1119,7 +1164,7 @@
 
         async serialize(obj, compress) {
             if (compress === undefined) compress = CFG.compress;
-            // служебное поле не пишем в файл
+            // service field, never written to the file
             let rawBytes = obj.__rawBytes || 0;
             const clean = Object.assign({}, obj);
             delete clean.__rawBytes;
@@ -1169,18 +1214,47 @@
             if (!auto) console.debug('[SBREC] meta', obj.meta);
             if (auto) UI.flash('Клип сохранён', info);
         },
+
+        /**
+         * The same recording, but sealed with a password (AES-GCM/PBKDF2).
+         * The file keeps the sbrec envelope, so import asks for the password
+         * instead of failing, and the password itself is never stored.
+         */
+        async saveSealed({ t0 = 0, t1 = null, title = '', password } = {}) {
+            if (!Session_.ring.frames.length) {
+                UI.notice('Буфер пуст — шифровать нечего', 'warn');
+                return;
+            }
+            if (!password) throw new Error('нет пароля');
+            t1 = t1 === null ? Session_.ring.durationMs : t1;
+            t0 = clamp(t0, 0, Math.max(0, t1 - 1));
+            const obj = this.build(t0, t1, title);
+            if (!obj.frames.length) {
+                UI.notice('В этом окне нет кадров', 'warn');
+                return;
+            }
+            const clean = Object.assign({}, obj);
+            delete clean.__rawBytes;
+            const envelope = await ENC.seal(JSON.stringify(clean), password);
+            const bytes = new TextEncoder().encode(JSON.stringify(envelope));
+            const name = String(obj.meta.name)
+                .replace(/[^\w\-. а-яА-ЯёЁ]+/gi, '_').slice(0, 60) + '.sbrec';
+            this.download({ bytes, name, gz: false });
+            UI.notice('Зашифровано: ' + name + ' · ' + fmtBytes(bytes.length));
+            UI.toast({ icon: 'lock', label: 'Запись зашифрована',
+                detail: name + ' · пароль не сохраняется', kind: 'ok' });
+        },
     };
 
     /* =====================================================================
-     * 6. ВОСПРОИЗВЕДЕНИЕ
+     * 6. REPLAY
      * ================================================================== */
 
     class FakeSocket {
         constructor(url) {
-            // ВАЖНО: у нативного WebSocket.prototype поля url/readyState/
-            // bufferedAmount/extensions/protocol — getter'ы без setter'а, а
-            // класс исполняется в strict mode. Простое присваивание бросает
-            // TypeError, поэтому объявляем собственные свойства.
+            // url/readyState/bufferedAmount/extensions/protocol are getters
+            // without setters on the native prototype and the class runs in
+            // strict mode, so own properties are declared instead.
             const own = (obj, key, value) => Object.defineProperty(obj, key, {
                 value, writable: true, configurable: true, enumerable: true,
             });
@@ -1191,14 +1265,14 @@
             own(this, 'protocol', '');
             own(this, 'binaryType', 'arraybuffer');
             this._listeners = new Map();
-            // onopen/onmessage/onclose/onerror у нативного WebSocket — тоже
-            // accessor'ы с brand-check: присваивание бросает Illegal invocation,
-            // поэтому объявляем собственные поля (они и перекрывают прототип).
+            // onopen/onmessage/onclose/onerror are accessors with a brand
+            // check too (assigning throws Illegal invocation), so own fields
+            // are declared - they shadow the prototype ones.
             own(this, 'onopen', null);
             own(this, 'onmessage', null);
             own(this, 'onclose', null);
             own(this, 'onerror', null);
-            this.__sbrecMuted = true;    // чтобы не записывать самих себя
+            this.__sbrecMuted = true;    // never record our own replay
             this._closed = false;
             this._openedAt = nowMs();
             fakeSockets.push(this);
@@ -1212,7 +1286,7 @@
             }, 30);
         }
 
-        // --- EventTarget-совместимость ---
+        // --- EventTarget compatibility ---
         addEventListener(type, fn, opts) {
             if (!fn) return;
             if (!this._listeners.has(type)) this._listeners.set(type, []);
@@ -1243,7 +1317,7 @@
             }
         }
 
-        // --- API сокета ---
+        // --- socket API ---
         send(data) {
             let text = null;
             if (typeof data === 'string') text = data;
@@ -1290,7 +1364,7 @@
 
     Replay = {
         state: 'idle',           // idle | armed | waiting-join | ff | playing | paused | done
-        armed: false,            // запись загружена и ждёт входа в игру
+        armed: false,            // recording loaded, waiting for the game
         recording: null,         // {meta, frames: [...], marks}
         socket: null,
         idx: 0,
@@ -1303,7 +1377,7 @@
         ffChunk: 0,
         _delivered: 0,
 
-        // -------- подготовка --------
+        // -------- preparation --------
         analyzeFrames(frames) {
             let joinAt = null, injectAt = null, enteredAt = null;
             for (let i = 0; i < frames.length; i++) {
@@ -1350,7 +1424,7 @@
             return this.armed || this.state !== 'idle';
         },
 
-        // -------- арм: включается ДО создания сокета (обычно после reload) --------
+        // -------- arm: set BEFORE the socket exists (usually after reload) --------
         arm(rec, opts) {
             this.prepare(rec);
             this.armed = true;
@@ -1365,7 +1439,7 @@
             REPLAY_WANTED = true;
             log('воспроизведение взведено, ждём Play/сокет');
             UI.setReplayUI();
-            // сокет мог быть создан до того, как запись загрузилась из IDB
+            // the socket may exist before the recording is loaded from IDB
             for (const s of fakeSockets.slice().reverse()) {
                 if (s.readyState === 1 || s.readyState === 0) {
                     this.onFakeOpen(s);
@@ -1376,15 +1450,15 @@
         },
 
         /**
-         * Открыть запись без участия человека: сами находим и нажимаем всё,
-         * что ведёт в бой (кнопка «Играть», затем карточка режима/сервера в
-         * лобби). Кликаем не больше двух раз на элемент, чтобы не спамить.
+         * Open a recording without a human: find and press whatever leads into
+         * the battle (Play, then a mode/server card in the lobby). Each element
+         * is clicked at most twice to avoid spamming it.
          */
         tryAutoPlay(attempt) {
             const tries = attempt || 0;
             if (!this.armed) return;
             if (this.state !== 'armed' && this.state !== 'waiting-join') return;
-            if (tries > 100) {                     // ~35 секунд
+            if (tries > 100) {                     // ~35 seconds
                 UI.notice('Не нашёл кнопку игры — нажми «Играть» сам', 'warn');
                 return;
             }
@@ -1406,8 +1480,8 @@
                     cs.opacity !== '0';
             };
             const press = (el, what) => {
-                // кликаем не чаще раза в 6 с и не больше двух раз на элемент:
-                // иначе, если кнопка ещё «не завелась», мы её заспамим
+                // at most once per 6 s and twice per element: a button that is
+                // not wired yet must not be spammed
                 const st = seen.get(el) || { n: 0, at: 0 };
                 if (st.n >= 2) return null;
                 if (Date.now() - st.at < 6000) return null;
@@ -1417,7 +1491,7 @@
                 return what;
             };
 
-            // 1) «Играть» / PLAY — кнопка по id, классу или тексту
+            // 1) Play - by id, class or text
             const play = document.querySelector('#play') ||
                 Array.from(document.querySelectorAll(
                     'button, a, [role=button], [class*=play], [class*=Play]'))
@@ -1428,7 +1502,7 @@
                 if (r) return r;
             }
 
-            // 2) лобби: карточка режима или сервера
+            // 2) lobby: a mode or server card
             const card = Array.from(document.querySelectorAll(
                 '[class*=mode], [class*=Mode], [class*=server], [class*=Server], ' +
                 '[data-mode], [data-server]'))
@@ -1444,7 +1518,7 @@
             this.socket = socket;
             if (this.state === 'armed') {
                 this.state = 'waiting-join';
-                // если игра почему-то не пришлёт join — стартуем по таймауту
+                // if the game never sends join, start on a timeout
                 setTimeout(() => {
                     if (this.state === 'waiting-join') this.start();
                 }, 2500);
@@ -1457,7 +1531,7 @@
             }
         },
 
-        // -------- запуск/поток --------
+        // -------- start / stream --------
         start() {
             if (!this.recording) return;
             const injected = this.recording.frames.filter(f => f.d === 'in');
@@ -1475,7 +1549,7 @@
         },
 
         ffStep() {
-            // быстрая перемотка: отдаём кадры пачками, давая странице ожить
+            // fast-forward: deliver frames in batches so the page stays alive
             const CH = 600;
             let n = 0;
             while (this.idx < this.queue.length &&
@@ -1490,7 +1564,7 @@
                 setTimeout(() => this.ffStep(), 0);
                 return;
             }
-            // перемотка завершена — продолжаем реальное время с этой точки
+            // seek finished - continue in real time from this point
             this.pos = this.fastForwardTo;
             this.epoch = nowMs() - this.pos / this.speed;
             this.state = 'playing';
@@ -1502,7 +1576,7 @@
             if (this.state !== 'playing') return;
             const now = nowMs();
             this.pos = (now - this.epoch) * this.speed;
-            let budget = 800;   // защита от «залипания» после фона вкладки
+            let budget = 800;   // guard against a stall after backgrounding
             while (this.idx < this.queue.length &&
                    this.queue[this.idx].t <= this.pos && budget-- > 0) {
                 this.deliver(this.queue[this.idx]);
@@ -1591,8 +1665,8 @@
         },
     };
 
-    // Фейковый сокет должен выглядеть как настоящий WebSocket:
-    // константы, статические поля и работоспособный instanceof.
+    // The fake socket must look like a real WebSocket: constants, statics and
+    // a working instanceof.
     for (const [k, v] of Object.entries({ CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })) {
         FakeSocket[k] = v;
         FakeSocket.prototype[k] = v;
@@ -1602,7 +1676,7 @@
     } catch (e) { /* ignore */ }
 
     /* =====================================================================
-     * 7. ИМПОРТ (v1 и v2)
+     * 7. IMPORT (v1 and v2)
      * ================================================================== */
 
     function parseRecordingObject(obj) {
@@ -1647,8 +1721,20 @@
         };
     }
 
-    async function importFromText(text) {
-        const obj = JSON.parse(text);
+    async function importFromText(text, password) {
+        let obj = JSON.parse(text);
+        if (obj && obj.enc) {
+            let pass = password;
+            if (pass === undefined) {
+                pass = await UI.modal({
+                    title: 'Запись зашифрована',
+                    text: 'Введите пароль, которым её сохраняли. Восстановить его нельзя.',
+                    placeholder: 'пароль', password: true, ok: 'Открыть',
+                });
+                if (pass === null) throw new Error('импорт отменён');
+            }
+            obj = JSON.parse(await ENC.open(obj, pass));
+        }
         const rec = parseRecordingObject(obj);
         rec.frames.sort((a, b) => a.t - b.t);
         return rec;
@@ -1674,7 +1760,7 @@
     }
 
     /* =====================================================================
-     * 8. IndexedDB — чтобы запись пережила перезагрузку при перемотке
+     * 8. IndexedDB - so a recording survives the reload done by a seek
      * ================================================================== */
 
     const Idb = {
@@ -1719,23 +1805,25 @@
     };
 
     /* =====================================================================
-     * 9. ИНТЕРФЕЙС
+     * 9. INTERFACE
      *
-     * Принципы:
-     *   • минимализм: в развёрнутом виде — 5 кнопок-иконок и строка метрик,
-     *     в свёрнутом — пилюля «● 2:00»;
-     *   • не мешает игре: при pointer lock (мышь захвачена игрой) панель
-     *     становится прозрачной и click-through, а места вокруг кнопок
-     *     вообще не ловят мышь (pointer-events:none + auto только на элементах);
-     *   • двигается за шапку/пилюлю и запоминает позицию;
-     *   • иконки — Remix Icon с CDN, а если CDN недоступен (CSP, офлайн) —
-     *     те же глифы, встроенные как SVG, чтобы вид не менялся.
+     * Principles:
+     *   • minimal: expanded it is a row of icon buttons plus metrics, collapsed
+     *     it is a "● 2:00" pill;
+     *   • never in the way: while pointer lock is held the panel is faded and
+     *     click-through, and the space around buttons is pointer-events:none
+     *     (auto only on real controls);
+     *   • draggable by the header/pill, position remembered;
+     *   • icons come from the Remix CDN and fall back to the same glyphs as
+     *     inline SVG when the CDN is blocked (CSP, offline);
+     *   • anything that would eat interface space lives in an overlay dialog
+     *     (password, confirmation) instead of the panel.
      * ================================================================== */
 
     const REMIX_CSS = 'https://cdn.jsdelivr.net/npm/remixicon@4.6.0/fonts/remixicon.css';
 
     /* Имена классов Remix Icon и те же самые глифы на случай, если шрифт
-     * с CDN не загрузился (path data — из пакета remixicon, Apache-2.0). */
+     * failed to load (path data from the remixicon package, Apache-2.0). */
     const ICONS = {
         rec: ['ri-record-circle-fill',
             'M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 ' +
@@ -1752,6 +1840,13 @@
             '5.70711C20.8946 5.89464 21 6.149 21 6.41421V20C21 20.5523 20.5523 21 ' +
             '20 21H4C3.44772 21 3 20.5523 3 20V4C3 3.44772 3.44772 3 4 3ZM8 ' +
             '14V19H16V14H8Z'],
+        lock: ['ri-lock-line',
+            'M6 8V7C6 3.68629 8.68629 1 12 1C15.3137 1 18 3.68629 18 7V8H20C20.5523 8 ' +
+            '21 8.44772 21 9V21C21 21.5523 20.5523 22 20 22H4C3.44772 22 3 21.5523 3 21V9C3 ' +
+            '8.44772 3.44772 8 4 8H6ZM19 10H5V20H19V10ZM11 15.7324C10.4022 15.3866 10 ' +
+            '14.7403 10 14C10 12.8954 10.8954 12 12 12C13.1046 12 14 12.8954 14 14C14 ' +
+            '14.7403 13.5978 15.3866 13 15.7324V18H11V15.7324ZM8 8H16V7C16 4.79086 ' +
+            '14.2091 3 12 3C9.79086 3 8 4.79086 8 7V8Z'],
         folder: ['ri-folder-open-line',
             'M3 21C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L' +
             '12.4142 5H20C20.5523 5 21 5.44772 21 6V9H19V7H11.5858L9.58579 5H4V' +
@@ -1842,8 +1937,8 @@
             document.body.appendChild(root);
             this.el = root;
 
-            // Тост — вне панели: у панели overflow:hidden и backdrop-filter,
-            // которые обрезали бы фиксированный элемент внутри неё.
+            // The toast lives outside the panel: its overflow:hidden and
+            // backdrop-filter would clip a fixed child.
             if (!this._toastEl) {
                 this._toastEl = document.createElement('div');
                 this._toastEl.id = 'sbrec-toast';
@@ -1989,6 +2084,28 @@
 #sbrec-toast.err{border-color:#7d2b2b;color:#ffd0d0}
 @media (prefers-reduced-motion:reduce){#sbrec-ui *,#sbrec-toast{transition:none!important;
  animation:none!important}}
+#sbrec-modal{position:fixed;inset:0;z-index:2147483002;display:none;
+ align-items:center;justify-content:center;padding:16px;
+ background:rgba(3,9,6,.62);backdrop-filter:blur(3px)}
+#sbrec-modal.on{display:flex}
+#sbrec-modal .card{width:min(320px,100%);background:#08150f;border:1px solid #2b7d52;
+ border-radius:12px;padding:14px 15px 12px;color:#e6fff2;
+ box-shadow:0 18px 44px rgba(0,0,0,.6);font:12.5px/1.45 Inter,system-ui,sans-serif}
+#sbrec-modal .card h4{margin:0 0 6px;font-size:13px;font-weight:600;display:flex;
+ align-items:center;gap:7px}
+#sbrec-modal .card h4 .ri,#sbrec-modal .card h4 .ic{color:var(--ac);font-size:15px;
+ width:15px;height:15px}
+#sbrec-modal .card p{margin:0 0 10px;color:#9dc0ae;font-size:11.5px}
+#sbrec-modal input{width:100%;box-sizing:border-box;background:#0a1a13;
+ border:1px solid #264b39;border-radius:8px;padding:7px 9px;color:#e6fff2;
+ font:13px ui-monospace;outline:none}
+#sbrec-modal input:focus{border-color:var(--ac)}
+#sbrec-modal .row{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+#sbrec-modal button{background:#0d1b14;border:1px solid #264b39;color:#bcd9c9;
+ border-radius:8px;padding:6px 13px;font:12px Inter,system-ui,sans-serif;cursor:pointer}
+#sbrec-modal button:hover{background:#12291f;color:#e9fff4}
+#sbrec-modal button.ok{background:#12351f;border-color:#2f7a4f;color:#d8ffe9}
+#sbrec-modal .err{color:#ffbdbd;font-size:11px;min-height:14px;margin-top:6px}
 #sbrec-drop{position:fixed;inset:0;z-index:2147482999;display:none;
  align-items:center;justify-content:center;flex-direction:column;gap:4px;
  background:rgba(3,9,6,.8);backdrop-filter:blur(3px);border:2px dashed #37f28d;
@@ -2016,6 +2133,8 @@
       title="Импорт записи (или перетащить файл)"></button>
     <button class="b" id="sbrec-replay" data-ic="play"
       title="Реплей записи (F9)"></button>
+    <button class="b" id="sbrec-lock" data-ic="lock"
+      title="Сохранить с паролем — файл будет зашифрован"></button>
   </div>
   <div class="note" id="sbrec-msg" title=""></div>
   <div class="meta">
@@ -2061,11 +2180,11 @@
         },
 
         /**
-         * Проставить иконки во все элементы с data-ic.
+         * Paint icons for every [data-ic] element.
          *
-         * Глиф вставляется ПЕРВЫМ, а подпись и всё, что уже было внутри
-         * (например «КЛИП 30с» или «клипы 2»), остаётся на месте: раньше
-         * innerHTML затирался целиком, и кнопка оставалась без текста.
+         * The glyph is inserted first and the existing content (a label like
+         * a clip label or a section counter) is preserved - replacing
+         * innerHTML used to wipe the text away.
          */
         paintIcons() {
             if (!this.el) return;
@@ -2122,6 +2241,7 @@
             $('sbrec-save').onclick = () => Saver.save({ title: 'сессия' });
             $('sbrec-import').onclick = () => this.pickFile();
             $('sbrec-replay').onclick = () => this.startReplay();
+            $('sbrec-lock').onclick = () => this.sealSession();
             $('sbrec-rp-pause').onclick = () => {
                 if (Replay.state === 'paused') Replay.resume(); else Replay.pause();
             };
@@ -2170,8 +2290,8 @@
             this.bindDrag();
             this.bindDrop();
 
-            // Не мешаем игре: пока мышь захвачена игрой (pointer lock), панель
-            // прозрачная и не ловит клики; после Esc возвращается.
+            // While the game holds pointer lock the panel is faded and does not
+            // catch clicks; it comes back after Esc.
             document.addEventListener('pointerlockchange', () => {
                 const locked = !!document.pointerLockElement;
                 if (this.el) this.el.classList.toggle('locked', locked);
@@ -2185,10 +2305,10 @@
                 this._hover = false;
                 this.el.classList.remove('hover');
             });
-            // клик по пилюле разворачивает панель (если это не перетаскивание)
+            // a click on the pill expands the panel (unless it was a drag)
             this.el.addEventListener('click', (e) => {
                 if (this.open) return;
-                // только что перетащили — это не клик «развернуть»
+                // it was just dragged: not an expand click
                 if (this._dragMoved) { this._dragMoved = false; return; }
                 if (e.target.closest('.b') && e.target.id !== 'sbrec-min') return;
                 this.setOpen(true);
@@ -2220,7 +2340,7 @@
                 document.body.style.cursor = '';
                 if (moved) {
                     this.savePos();
-                    // после перетаскивания click не должен разворачивать панель
+                    // a drag must not turn into an expand click
                     this._dragMoved = true;
                     setTimeout(() => { this._dragMoved = false; }, 80);
                 }
@@ -2243,7 +2363,7 @@
             const drop = document.createElement('div');
             drop.id = 'sbrec-drop';
             drop.innerHTML = '<b>Отпусти файл записи</b>' +
-                '<small>.sbrec · .sbrec.gz · старый .json</small>';
+                '<small>.sbrec · .sbrec.gz · .json · зашифрованный тоже</small>';
             document.body.appendChild(drop);
             let depth = 0;
             window.addEventListener('dragenter', (e) => {
@@ -2264,9 +2384,94 @@
                 drop.classList.remove('on');
                 try { await importFile(e.dataTransfer.files[0]); }
                 catch (err) {
+                    if (/отменён/.test(err.message)) return;
                     this.notice('Не удалось прочитать файл: ' + err.message, 'err');
                 }
             });
+        },
+
+        /**
+         * Small overlay dialog, kept out of the panel so nothing bulky sits in
+         * the interface. Resolves with the value (string) or null on cancel.
+         */
+        modal(opts) {
+            const o = opts || {};
+            return new Promise((resolve) => {
+                const root = document.createElement('div');
+                root.id = 'sbrec-modal';
+                root.innerHTML =
+                    '<div class="card" role="dialog" aria-modal="true">' +
+                    '<h4>' + icon('lock') + '<span>' + this.esc(o.title || '') +
+                    '</span></h4>' +
+                    (o.text ? '<p>' + this.esc(o.text) + '</p>' : '') +
+                    '<input type="' + (o.password ? 'password' : 'text') +
+                    '" placeholder="' + this.esc(o.placeholder || '') +
+                    '" autocomplete="off" spellcheck="false">' +
+                    '<div class="err" id="sbrec-modal-err"></div>' +
+                    '<div class="row"><button id="sbrec-modal-cancel">Отмена' +
+                    '</button><button class="ok" id="sbrec-modal-ok">' +
+                    this.esc(o.ok || 'Готово') + '</button></div></div>';
+                document.body.appendChild(root);
+                const input = root.querySelector('input');
+                const err = root.querySelector('#sbrec-modal-err');
+                let done = false;
+                const close = (value) => {
+                    if (done) return;
+                    done = true;
+                    document.removeEventListener('keydown', onKey, true);
+                    root.remove();
+                    resolve(value);
+                };
+                const onKey = (e) => {
+                    // the dialog owns the keyboard while it is open
+                    e.stopPropagation();
+                    if (e.key === 'Escape') close(null);
+                    else if (e.key === 'Enter') {
+                        if (o.verify && !o.verify(input.value)) {
+                            err.textContent = o.verifyHint || 'Неверный пароль';
+                            input.select();
+                            return;
+                        }
+                        close(input.value);
+                    }
+                };
+                root.querySelector('#sbrec-modal-cancel').onclick = () => close(null);
+                root.querySelector('#sbrec-modal-ok').onclick = () => {
+                    if (o.verify && !o.verify(input.value)) {
+                        err.textContent = o.verifyHint || 'Неверный пароль';
+                        input.select();
+                        return;
+                    }
+                    close(input.value);
+                };
+                root.onclick = (e) => { if (e.target === root) close(null); };
+                document.addEventListener('keydown', onKey, true);
+                root.classList.add('on');
+                setTimeout(() => input.focus(), 30);
+            });
+        },
+
+        /** "Save with password": asked in an overlay, never stored. */
+        async sealSession() {
+            if (!Session_.ring.frames.length) {
+                this.notice('Буфер пуст — шифровать нечего', 'warn');
+                return;
+            }
+            const pass = await this.modal({
+                title: 'Пароль для записи',
+                text: 'Файл будет зашифрован (AES-GCM, PBKDF2). ' +
+                    'Пароль нигде не сохраняется: забыли — запись не открыть.',
+                placeholder: 'пароль (мин. 4 символа)', password: true,
+                ok: 'Зашифровать',
+                verify: (v) => String(v || '').length >= 4,
+                verifyHint: 'Пароль короче 4 символов',
+            });
+            if (pass === null) return;
+            try {
+                await Saver.saveSealed({ title: 'сессия', password: pass });
+            } catch (e) {
+                this.notice('Не удалось зашифровать: ' + e.message, 'err');
+            }
         },
 
         pickFile() {
@@ -2277,6 +2482,7 @@
                 if (!input.files || !input.files[0]) return;
                 try { await importFile(input.files[0]); }
                 catch (e) {
+                    if (/отменён/.test(e.message)) return;
                     this.notice('Не удалось прочитать файл: ' + e.message, 'err');
                 }
             };
@@ -2325,8 +2531,8 @@
                 '<span class="tx"><span>' + this.esc(o.label || '') + '</span>' +
                 (o.detail ? '<small>' + this.esc(o.detail) + '</small>' : '') +
                 '</span>';
-            // тост снизу по центру: в игре там пусто, а табло и мини-карта
-            // (правый верх/низ) остаются видны
+            // toast at the bottom centre: that area is empty in game, so the
+            // leaderboard and minimap stay visible
             el.style.left = '50%';
             clearTimeout(this._toastT);
             this._toastT = setTimeout(() => el.classList.remove('on'),
@@ -2345,7 +2551,7 @@
             el.classList.toggle('err', kind === 'err');
             clearTimeout(this._noteT);
             if (!this.open) {
-                // в свёрнутом виде подсказка всё равно нужна — тостом
+                // collapsed: the hint is still needed, so show it as a toast
                 this.toast({ icon: 'rec', label: text, kind });
             }
         },
@@ -2357,8 +2563,8 @@
         setOpen(v) {
             this.open = !!v;
             store.save('uiOpen', this.open);
-            // развернули панель во время боя — отпускаем мышь из pointer lock,
-            // иначе кликнуть по кнопкам нельзя
+            // opening the panel mid-fight releases pointer lock, otherwise the
+            // buttons cannot be clicked
             if (this.open && document.pointerLockElement) {
                 try { document.exitPointerLock(); } catch (e) { /* */ }
             }
@@ -2389,8 +2595,8 @@
             if (!buf) return;
             const t = fmtClock(Session_.ring.durationMs);
             buf.textContent = t;
-            // во время реплея буфер не растёт — не показываем нули, которые
-            // выглядят как поломка
+            // during a replay the buffer does not grow: zeros would look like a
+            // failure, so dashes are shown instead
             const rec = Replay.state === 'idle';
             this.$('sbrec-fr').textContent = rec ? Session_.ring.frames.length : '—';
             this.$('sbrec-sz').textContent = rec ? fmtBytes(Session_.ring.bytes) : '—';
@@ -2522,22 +2728,18 @@
     };
 
     /* =====================================================================
-     * 10. КЛАВИШИ
+     * 10. HOTKEYS
      *
-     * В игре заняты: Shift (смена вторичного оружия), Ctrl (RCS),
-     * Alt (огонь вторичным), R (радар), C (чат), V (гемы), U (апгрейды),
-     * W (магазин), Z (скриншот), Tab (табло), Esc (меню), цифры (апгрейды),
-     * Enter (чат). Поэтому модификаторы и эти буквы не используем вообще —
-     * остаются клавиши, которые игра не слушает:
+     * The game already uses Shift (secondary weapon), Ctrl (RCS), Alt (fire
+     * secondary), R (radar), C (chat), V (gems), U (upgrades), W (shop), Z
+     * (screenshot), Tab (leaderboard), Esc (menu), the number row and every
+     * latin letter for chat commands. So no modifiers are used at all:
      *
-     *   ~ (Backquote / «ё») — открыть/свернуть панель  (ассоциация: консоль)
-     *   F2                 — то же самое (если «ё» неудобна)
-     *   F3                 — клип за последние N секунд
-     *   F4                 — начать запись с этого момента
-     *   F9                 — реплей записи (игра запустится сама)
-     *
-     * Никаких Shift/Ctrl/Alt — они в игре управляют оружием и RCS,
-     * и любое сочетание с ними мешало бы бою.
+     *   ~ (Backquote)  toggle the panel   (console association)
+     *   F2             the same, if ~ is awkward on the layout
+     *   F3             clip of the last N seconds
+     *   F4             start recording from this moment
+     *   F9             replay the loaded recording (the game starts itself)
      * ================================================================== */
 
     function setupKeys() {
@@ -2549,7 +2751,7 @@
             if (e.ctrlKey || e.altKey || e.metaKey) return;
 
             switch (e.code) {
-            case 'Backquote':           // ~ / ё
+            case 'Backquote':           // ~
             case 'F2':
                 e.preventDefault();
                 UI.toggle();
@@ -2576,13 +2778,13 @@
     }
 
     /* =====================================================================
-     * 11. ОФФЛАЙН-ЛОББИ (необязательно): подмена simstatus.json
+     * 11. OFFLINE LOBBY (optional): stub simstatus.json
      * ================================================================== */
 
     function setupOfflineLobby() {
-        // Патчим fetch всегда: подмена включается на лету, когда реплей уже
-        // взведён (иначе лобби без сети не покажет ни одного сервера и
-        // автозапуск реплея не с чего начинать) или когда это включил юзер.
+        // fetch is always patched: the stub switches on the fly while a replay
+        // is armed (otherwise a lobby without network shows no servers and
+        // auto-start has nothing to click) or when the user enabled it.
         const realFetch = window.fetch;
         window.fetch = function (input, init) {
             const url = typeof input === 'string' ? input : (input && input.url) || '';
@@ -2606,7 +2808,7 @@
     }
 
     /* =====================================================================
-     * 12. СТАРТ
+     * 12. BOOT
      * ================================================================== */
 
     function boot() {
@@ -2622,15 +2824,14 @@
                 icon: 'rec', label: 'Запись уже идёт',
                 detail: '~ — панель · F3 — клип · F9 — реплей',
             });
-            // новичку показываем панель целиком, потом она сама сворачивается
+            // first run: show the whole panel, then let it collapse itself
             setTimeout(() => {
                 if (!UI._hover) UI.setOpen(false);
             }, 9000);
         }
 
-        // восстановление после перезагрузки для реплея/перемотки.
-        // Флаг ОДНОРАЗОВЫЙ: если вкладку закрыли, следующий заход должен
-        // играть нормально, а не запускать старый реплей.
+        // restore after the reload done by a replay/seek. The flag is ONE-SHOT:
+        // a closed tab must not resurrect an old replay on the next visit.
         const armed = store.load('replayArmed', false);
         if (armed) store.save('replayArmed', false);
         if (armed) {
@@ -2650,7 +2851,7 @@
             });
         }
 
-        // показать панель, если что-то пошло не так при импорте
+        // surface panel-side failures that happen during an import
         window.addEventListener('error', (e) => {
             if (e && e.message && /sbrec/i.test(String(e.message))) {
                 warn('ошибка', e.message);
@@ -2666,7 +2867,7 @@
         boot();
     }
 
-    // небольшой публичный API для отладки из консоли
+    // small public API for debugging from the console
     window.__sbrec2 = {
         session: Session_,
         replay: Replay,
