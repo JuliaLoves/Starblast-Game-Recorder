@@ -1,0 +1,3 @@
+- Password-protected recordings: the file is saved encrypted (AES-GCM, key derived from the password via PBKDF2); import asks for the password, nothing in the file is readable without it.
+- Dialogs (password, confirmation) moved into an overlay, so the panel stays small.
+- Code comments rewritten in English and trimmed, the file header is shorter.
