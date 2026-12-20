@@ -2,15 +2,19 @@
 
 Здесь рекордер проверяется **не под jsdom, а в настоящем Chromium**: живой
 браузерный движок, настоящий TLS, настоящий `WebSocket`, настоящий IndexedDB и
-`CompressionStream`/`DecompressionStream`. Клиент игры (мини-клиент, который
-рисует canvas и общается по протоколу Starblast) крутится в том же браузере, что
-и юзерскрипт, — как на starblast.io.
+`CompressionStream`/`DecompressionStream`. Клиент игры крутится в том же
+браузере, что и юзерскрипт, — как на starblast.io.
+
+Всё на JavaScript: ни Python, ни npm-зависимостей внутри самого стенда
+(`puppeteer-core` нужен только для запуска браузера и лежит вне репозитория).
 
 ```
 tests/browser/
-  mock_site.py    HTTPS-«сайт starblast.io» + WSS-сервер игры (реальный протокол)
+  rig.js          HTTPS-«сайт starblast.io» + WSS-игра (чистый node)
+  ws_server.js    рукопожатие и кадры WebSocket на голом node:tls
+  site.html       страница стенда (canvas + кнопка Play)
+  site_client.js  клиент игры: join → welcome → enter → entered → поток
   run.js          61 проверка через puppeteer-core
-  rec_query.py    запросы к записанному файлу из тестов (gzip/JSON внутри)
 ```
 
 ## Зачем это отдельно от `tests/js`
@@ -36,9 +40,9 @@ make test-browser            # всё: поднять риг, прогнать, 
 node tests/browser/run.js    # сам поднимает и гасит риг
 
 # отдельно риг (печатает JSON с портами и URL):
-python3 tests/browser/mock_site.py
-# -> {"http_port": 45757, "ws_port": 46109,
-#     "url": "https://starblast.io:45757/"}
+node tests/browser/rig.js
+# -> {"http_port": 45757, "ws_port": 5566,
+#     "url": "https://starblast.io:45757/?bt=arraybuffer"}
 ```
 
 Переменные окружения:
@@ -48,13 +52,15 @@ python3 tests/browser/mock_site.py
 | `CHROME_PATH` | `/tmp/chromium` | бинарь Chromium/Chrome |
 | `SBREC_MODULES` | `/tmp/js/node_modules` | где лежит `puppeteer-core` |
 | `SBREC_OUT_DIR` | `/tmp/sbrec-e2e` | куда складывать `.sbrec` прогона |
+| `SBREC_HTTP_PORT` | `0` (любой) | порт HTTPS-сайта |
+| `SBREC_WS_PORT` | `5566` | порт игрового WSS (занят → берётся любой) |
 | `LD_LIBRARY_PATH` | — | нужен, если Chromium собран под другую glibc |
 
 ### Что нужно поставить
 
 ```bash
 # Chromium без системного браузера (в песочницах, CI):
-npm i puppeteer-core @sparticuz/chromium --prefix /tmp/js
+npm i --prefix /tmp/js puppeteer-core @sparticuz/chromium
 node --input-type=module -e "
   import chrom from '/tmp/js/node_modules/@sparticuz/chromium/build/index.js';
   console.log(await chrom.executablePath())"    # -> /tmp/chromium
@@ -76,21 +82,27 @@ node --input-type=module -e "
 * «сайт» — HTTPS с настоящим TLS-хендшейком и self-signed сертификатом
   (`--ignore-certificate-errors`), страница с canvas, кнопкой Play и тем же
   порядком действий: Play → join → welcome → entered;
-* игровой сервер — WSS на `wss://eu-11.starblast.io:<port>/`, пакеты собираются
-  тем же кодом, что декодирует Python-стенд (`sbrec.protocol`), порция
-  `status`-пакетов идёт батчами ~20/с, как у настоящего сервера;
-* `/stats` отдаёт счётчики рига (сколько соединений, кадров, закрытий),
-  `/reset` — сброс между сценариями.
+* игровой сервер — WSS на `wss://eu-11.starblast.io:<port>/`, пакеты
+  собираются настоящим кодеком (`tests/browser/rig.js`): контейнер 255,
+  56-байтовые статусы кораблей, табло 200, убийства 150, лазеры 100, чат 240,
+  ~20 батчей в секунду, как у живого сервера;
+* `/stats` отдаёт счётчики рига (соединения, кадры, закрытия), `/reset` —
+  сброс между сценариями.
 
 Что проверяется (61 проверка):
 
 | Сценарий | Проверки |
 |---|---|
-| запись, `binaryType=arraybuffer` | клиент вошёл в игру, кадры `in`/`out` пишутся, `bootstrap`, уровень из табло, ping→pong, файл создан, **gzip**, Python `info`/`validate` без FAIL, приватность (`ecp_key`, `steamid`), join/welcome в файле |
+| запись, `binaryType=arraybuffer` | клиент вошёл в игру, кадры `in`/`out` пишутся, `bootstrap`, уровень из табло, ping→pong, файл создан, **gzip**, формат `sbrec` v2, свои проверки записи без ошибок, приватность (`ecp_key`, `steamid`), join/welcome в файле |
 | реплей, arraybuffer и blob | файл читается через `DecompressionStream`, клиент входит в игру из файла, ровно столько кадров, сколько в записи, правильный тип данных под `binaryType`, `entered → shipid`, сокет закрыт по концу, **ни одного реального подключения к серверу**, страница жива (rAF) |
 | запись, `binaryType=blob` | те же 16 проверок, что для arraybuffer (Blob→ArrayBuffer async не должен ломать порядок и приватность) |
 | реконнект посреди записи | первое соединение закрыто, клиент переподключился, проверки файла проходят, кадры **обеих** сессий в одном буфере, `2 welcome` |
 | пауза и перемотка | на паузе кадры не доставляются, поток продолжается, нет «выброса» всей паузы, после `reload` реплей снова взведён из IndexedDB, seek → автозапуск, позиция достигнута |
+
+Проверки самой записи (`validateRecording` в `tests/lib/rec_check.js`) — те же,
+что гоняются на эталонном файле в `tests/js/format.js`: обязательные кадры,
+порядок по времени, отсутствие двойной доставки, монотонные тики внутри сессии
+(реконнект = новая сессия), приватность, наличие табло и статусов кораблей.
 
 ## Чего стенд не проверяет
 

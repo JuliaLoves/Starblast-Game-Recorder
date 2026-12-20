@@ -286,7 +286,7 @@ async function main() {
     ok(!!welcomeFrame && welcomeFrame.s.includes('welcome'), 'welcome записан');
     ok(rec.meta.bootstrap === true, 'файл помечен как содержащий bootstrap');
 
-    // выгружаем файл на диск: дальше его проверит Python-анализатор
+    // выгружаем файл на диск: так его можно открыть рекордером и проверить вручную
     const outDir = process.env.SBREC_OUT_DIR || '/tmp';
     fs.writeFileSync(path.join(outDir, 'js_harness_raw.sbrec'), text);
     const spread = JSON.parse(text);
@@ -296,7 +296,8 @@ async function main() {
     spread.meta.name = 'js_harness_spread';
     fs.writeFileSync(path.join(outDir, 'js_harness_spread.sbrec'),
         JSON.stringify(spread));
-    console.log('  · файлы для Python: js_harness_raw.sbrec, js_harness_spread.sbrec в ' + outDir);
+    console.log('  · файлы записи: js_harness_raw.sbrec, ' +
+        'js_harness_spread.sbrec в ' + outDir);
 
     section('3. Порядок Blob-кадров (разное время разворота)');
     const slowA = { arrayBuffer: () => new Promise((r) => setTimeout(() => r(blobOf([0])), 40)) };

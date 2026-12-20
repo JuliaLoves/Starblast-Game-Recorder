@@ -1,36 +1,36 @@
-# Проверка и сборка (Python + Node)
-PY ?= python3
+# Проверка и прогоны (только Node + браузер)
+
 NODE_MODULES ?= /tmp/js/node_modules
+SBREC_OUT_DIR ?= /tmp/sbrec-e2e
 
-.PHONY: test test-py test-js test-browser lint demo report clean
+.PHONY: test test-js test-format test-browser lint clean
 
-test: test-py test-js
-
-test-py:
-	$(PY) -m unittest discover -s tests -v
+# всё, что не требует браузера
+test: test-js test-format
 
 test-js:
 	NODE_PATH=$(NODE_MODULES) node tests/js/harness.js
 	NODE_PATH=$(NODE_MODULES) node tests/js/legacy_compare.js
 
-# настоящий Chromium (puppeteer-core): запись, реплей, реконнект, пауза/seek
+# формат .sbrec на эталонной записи (gzip, порядок, приватность)
+test-format:
+	node tests/js/format.js
+
+# настоящий Chromium: запись, реплей, реконнект, пауза/seek (61 проверка)
 test-browser:
 	NODE_PATH=$(NODE_MODULES) node tests/browser/run.js
 
 lint:
 	node --check Recorder.js
-	$(PY) -m compileall -q sbrec tests
-
-demo:
-	$(PY) -m sbrec demo -o demo.sbrec --seconds 60 --v1
-	$(PY) -m sbrec validate demo.sbrec || true
-	$(PY) -m sbrec analyze demo.sbrec --html demo_report.html
-	$(PY) -m sbrec playback demo.sbrec
-
-report:
-	$(PY) -m sbrec report demo.sbrec -o demo_report.html
+	node --check "Recorder(disabled).js"
+	node --check tests/lib/rec_check.js
+	node --check tests/js/format.js
+	node --check tests/js/harness.js
+	node --check tests/js/legacy_compare.js
+	node --check tests/browser/rig.js
+	node --check tests/browser/run.js
+	node --check tests/browser/ws_server.js
+	node --check tests/browser/site_client.js
 
 clean:
-	rm -rf __pycache__ sbrec/__pycache__ tests/__pycache__ demo.sbrec \
-	    demo_v1.json demo_report.html clips
-	rm -rf $${SBREC_OUT_DIR:-/tmp/sbrec-e2e}
+	rm -rf $(SBREC_OUT_DIR)

@@ -51,7 +51,7 @@
 * секреты из `out`-кадров удаляются: `ecp_key`, `ecpCustom`, `ecp_custom`,
   `steamid`, `key`, `token`, `hash`.
 
-Потоковая запись (Python, live-режим) может писать **JSON Lines**:
+Потоковая запись может писать **JSON Lines** (`.sbrec.jsonl`):
 первая строка — `{format, v, meta, marks, streaming:true}`, далее по одному
 кадру на строку; при завершении файл конвертируется в обычный `.sbrec`.
 
@@ -81,12 +81,14 @@
 
 ## Чтение/запись в коде
 
-| | Python | JS |
-|---|---|---|
-| чтение v2 | `recording.load` | `parseRecordingObject` |
-| чтение v1 | `_frames_from_v1` | `parseRecordingObject` (ветка v1) |
-| запись | `Recording.save` (gzip опционально) | `Saver.build` + `serialize` |
-| потоковая | `RecordingWriter` | кольцевой буфер в памяти |
+| операция | где реализовано |
+|---|---|
+| чтение v2 | `parseRecordingObject` в `Recorder.js`, `tests/lib/rec_check.js` |
+| чтение v1 | `parseRecordingObject` (ветка v1) |
+| запись | `Saver.build` + `serialize` (gzip через `CompressionStream`) |
+| потоковая | кольцевой буфер в памяти |
 
-Проверка соответствия: стенд `tests/js/harness.js` пишет файл юзерскриптом,
-а `python -m sbrec validate` читает его и подтверждает структуру и пакеты.
+Проверка соответствия: `tests/js/harness.js` пишет файл юзерскриптом и тут же
+читает его обратно, `tests/js/format.js` проверяет эталонную запись
+(`tests/fixtures/demo.sbrec`), а `tests/browser/run.js` — файл, записанный в
+настоящем Chromium.

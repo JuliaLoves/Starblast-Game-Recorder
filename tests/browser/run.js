@@ -2,13 +2,13 @@
  * E2E-проверка Recorder.js в НАСТОЯЩЕМ Chromium.
  *
  * Что поднимается:
- *   • python-риг (tests/browser/mock_site.py): HTTPS-сайт starblast.io и
+ *   • риг (tests/browser/rig.js, чистый Node): HTTPS-сайт starblast.io и
  *     WSS-сервер игры с настоящим TLS и настоящим протоколом;
  *   • Chromium с --host-resolver-rules (домены starblast.io → 127.0.0.1);
  *   • юзерскрипт внедряется на document-start, как это делает Tampermonkey.
  *
  * Сценарии:
- *   1. запись реального потока (binaryType=arraybuffer) → файл → проверка Python;
+ *   1. запись реального потока (binaryType=arraybuffer) → файл → свои проверки;
  *   2. реплей: клиент получает welcome/entered и все пакеты, сеть не трогается;
  *   3. binaryType=blob: запись Blob-кадров и выдача Blob при реплее;
  *   4. реконнект посреди записи (как переподключение в игре);
@@ -21,13 +21,15 @@
 
 'use strict';
 
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const zlib = require('zlib');
 const os = require('os');
 const path = require('path');
 
 const REPO = path.resolve(__dirname, '..', '..');
+const { loadRec, validateRecording, countWelcomes } =
+    require(path.join(REPO, 'tests', 'lib', 'rec_check'));
 const SCRIPT = fs.readFileSync(path.join(REPO, 'Recorder.js'), 'utf8');
 const OUT = process.env.SBREC_OUT_DIR || path.join(os.tmpdir(), 'sbrec-e2e');
 const CHROME = process.env.CHROME_PATH || '/tmp/chromium';
@@ -56,8 +58,8 @@ const pageUrl = (rig, bt) =>
 
 function startRig() {
     return new Promise((resolve, reject) => {
-        const proc = spawn('python3',
-            [path.join(__dirname, 'mock_site.py')],
+        const proc = spawn(process.execPath,
+            [path.join(__dirname, 'rig.js')],
             { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
         let out = '';
         let err = '';
@@ -196,21 +198,6 @@ async function waitFor(page, fn, timeout, label) {
     return false;
 }
 
-/** Прочитать .sbrec (gzip или plain) и посчитать кадры. */
-function loadRec(file) {
-    const bytes = fs.readFileSync(file);
-    const gz = bytes[0] === 0x1f && bytes[1] === 0x8b;
-    const raw = gz ? zlib.gunzipSync(bytes) : bytes;
-    const obj = JSON.parse(raw.toString('utf8'));
-    const inFrames = obj.frames.filter((f) => f.d === 'in');
-    return {
-        bytes, gz, obj,
-        b64: bytes.toString('base64'),
-        binCount: inFrames.filter((f) => f.k === 'bin').length,
-        inCount: inFrames.length,
-    };
-}
-
 /** Импорт как у пользователя: File → importFile (включая gunzip в браузере). */
 async function importInPage(page, rec, binaryType) {
     return page.evaluate(async ({ b64, bt }) => {
@@ -249,14 +236,6 @@ async function saveRecording(page, title) {
     return { buf, name: data.name, magic: data.magic, size: buf.length };
 }
 
-function py(args) {
-    try {
-        return execFileSync('python3', args, { cwd: REPO, encoding: 'utf8' });
-    } catch (e) {
-        return String(e.stdout || '') + String(e.stderr || '');
-    }
-}
-
 /* ------------------------- сценарии ------------------------- */
 
 async function scenarioRecord(browser, rig, bt) {
@@ -289,24 +268,15 @@ async function scenarioRecord(browser, rig, bt) {
     const gz = saved.magic[0] === 0x1f && saved.magic[1] === 0x8b;
     ok(gz, 'файл сжат gzip (CompressionStream)', saved.magic);
 
-    const info = py(['-m', 'sbrec', 'info', file]);
-    ok(/формат\s*:\s*sbrec/.test(info), 'Python читает файл (sbrec)',
-        info.split('\n')[1]);
-    const val = py(['-m', 'sbrec', 'validate', file]);
-    ok(!/FAIL/.test(val), 'Python: проверки без ошибок',
-        val.split('\n').filter((l) => l.includes('FAIL')).slice(0, 3).join(' | '));
-
-    // приватность: секреты из join-кадра не должны попасть в файл
-    const raw = execFileSync('python3', ['-c',
-        'import gzip,sys,json;' +
-        'd=open(sys.argv[1],"rb").read();' +
-        'd=gzip.decompress(d) if d[:2]==b"\\x1f\\x8b" else d;' +
-        'sys.stdout.write(d.decode())', file], { encoding: 'utf8' });
-    ok(!raw.includes('SECRET-ECP-KEY'), 'ecp_key вычищен из файла');
-    ok(!raw.includes('76561198000000000'), 'steamid вычищен из файла');
-    ok(raw.includes('ojct:4'), 'join-кадр сохранён (для синхронизации)');
-    ok(raw.includes('"welcome"') || raw.includes('welcome'),
-        'welcome сохранён');
+    const rec = loadRec(file);
+    ok(rec.obj.format === 'sbrec' && rec.obj.v === 2,
+        'файл читается как sbrec v2', [rec.obj.format, rec.obj.v]);
+    const v = validateRecording(rec);
+    ok(v.fail.length === 0, 'проверки записи без ошибок', v.fail.slice(0, 3));
+    ok(!rec.text.includes('SECRET-ECP-KEY'), 'ecp_key вычищен из файла');
+    ok(!rec.text.includes('76561198000000000'), 'steamid вычищен из файла');
+    ok(rec.text.includes('ojct:4'), 'join-кадр сохранён (для синхронизации)');
+    ok(countWelcomes(rec) > 0, 'welcome сохранён', countWelcomes(rec));
 
     await page.close();
     await ctx.close();
@@ -378,12 +348,6 @@ async function rigReset(browser, rig) {
     await page.close();
 }
 
-function recQuery(file, what) {
-    return execFileSync('python3',
-        [path.join(__dirname, 'rec_query.py'), file, what],
-        { cwd: REPO, encoding: 'utf8' }).trim();
-}
-
 async function scenarioReconnect(browser, rig) {
     console.log('\n=== реконнект посреди записи ===');
     const ctx = await browser.createBrowserContext();
@@ -407,12 +371,13 @@ async function scenarioReconnect(browser, rig) {
     const saved = await saveRecording(page, 'e2e-reconnect');
     const file = path.join(OUT, 'reconnect.sbrec');
     fs.writeFileSync(file, saved.buf);
-    const val = py(['-m', 'sbrec', 'validate', file]);
-    ok(!/FAIL/.test(val), 'запись с реконнектом проходит проверки',
-        val.split('\n').filter((l) => l.includes('FAIL')).slice(0, 2).join(' | '));
+    const recR = loadRec(file);
+    const vR = validateRecording(recR);
+    ok(vR.fail.length === 0 && vR.warn.length === 0,
+        'запись с реконнектом проходит проверки', [vR.fail, vR.warn]);
     const r = await recorderState(page);
     ok(r.inFrames > 40, 'кадры обеих сессий в одном буфере', r.inFrames);
-    const welcomes = Number(recQuery(file, 'welcomes'));
+    const welcomes = countWelcomes(recR);
     ok(welcomes === 2, 'в записи обе сессии (2 welcome)', welcomes);
     await page.close();
     await ctx.close();

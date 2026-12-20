@@ -1,16 +1,18 @@
 # Starblast Game Recorder
 
-Запись и воспроизведение сессий **starblast.io** юзерскриптом для
-Tampermonkey, плюс Python-стенд, которым проверяется, что запись/реплей
-ведут себя так же, как настоящая игра.
+Запись и воспроизведение сессий **starblast.io** юзерскриптом для Tampermonkey.
 
-* **`Recorder.js`** — сам рекордер (v2.0.0). Это и есть продукт, ставится в
-  Tampermonkey.
-* **`sbrec/`** — стенд на Python: декодер протокола, headless-клиент,
-  детектор моментов, эмулятор воспроизведения 1.8.8 и 2.0, HTML-отчёты,
-  независимая запись игры спектатором.
+* **`Recorder.js`** — сам рекордер (v2.0.0). Это и есть продукт: один файл,
+  ставится в Tampermonkey.
 * **`Recorder(disabled).js`** — прошлая версия 1.8.8, оставлена как объект
   разбора (см. `docs/ANALYSIS.md`).
+* **`tests/`** — стенд: прогон в настоящем Chromium и под jsdom, проверки
+  формата записи. Только JS, ничего ставить в проект не нужно.
+* **`docs/`** — протокол игры, формат записи, разбор 1.8.8 и список
+  исправлений в 2.0.
+
+Весь код — JavaScript. Зависимостей у рекордера нет: он работает в браузере
+страницы, где уже есть `WebSocket`, `CompressionStream` и IndexedDB.
 
 ---
 
@@ -78,78 +80,51 @@ Tampermonkey, плюс Python-стенд, которым проверяется,
 
 ---
 
-## Python-стенд
-
-Ставится ничего: только Python 3.8+ (для JS-тестов — Node + jsdom).
+## Тесты
 
 ```bash
-# демо-запись (синтетический матч 60 с) + старый формат для проверки загрузчика
-python -m sbrec demo -o demo.sbrec --seconds 60 --v1
-
-# сводка, проверки и отчёт
-python -m sbrec info demo.sbrec
-python -m sbrec validate demo.sbrec          # пригодна ли запись к реплею
-python -m sbrec analyze demo.sbrec --html report.html
-python -m sbrec playback demo.sbrec          # 1.8.8 против 2.0, с цифрами
-
-# моменты и клипы
-python -m sbrec moments demo.sbrec --top 10
-python -m sbrec clip demo.sbrec --auto --keyframe --outdir clips
-
-# конвертация старого файла
-python -m sbrec convert old.json -o new.sbrec
-
-# разбор одного пакета
-python -m sbrec packet "96010400 2a000000 ..."
-
-# независимая запись реальной игры спектатором (нужен интернет)
-python -m sbrec live --mode survival --seconds 60 -o real.sbrec
-python -m sbrec analyze real.sbrec --html real.html
+make test          # jsdom + формат записи (быстрый уровень, без браузера)
+make test-browser  # настоящий Chromium: 61 проверка
+make lint          # синтаксис всех JS-файлов
 ```
 
-`validate` — это фактически спецификация: `bootstrap`, `local_player`,
-`join_frame`, `ordering`, `server_ticks`, `gaps`, `scoreboard`, `inputs`,
-`privacy`, `unknown_packets`.
-
----
-
-## Проверка качества
+### Что нужно один раз поставить
 
 ```bash
-# Python: 35 тестов — протокол, форматы, анализ, моменты, клипы, модель реплея, WS
-python3 -m unittest discover -s tests -v
-
-# JS: прогон юзерскрипта под jsdom (быстрый уровень)
-npm i jsdom --prefix /tmp/js
-NODE_PATH=/tmp/js/node_modules node tests/js/harness.js
-NODE_PATH=/tmp/js/node_modules node tests/js/legacy_compare.js
-
-# E2E: настоящий Chromium + HTTPS/WSS-риг на доменах starblast.io (61 проверка)
-make test-browser
+npm i --prefix /tmp/js jsdom puppeteer-core @sparticuz/chromium
+node --input-type=module -e "
+  import chrom from '/tmp/js/node_modules/@sparticuz/chromium/build/index.js';
+  console.log(await chrom.executablePath())"       # -> /tmp/chromium
 ```
 
-`harness.js` подставляет игровой WebSocket, записывает поток, сохраняет файл,
-импортирует его и проигрывает обратно в «страницу»: проверяются порядок
-кадров, отсутствие дублей, пауза, seek, приватность и побайтовое совпадение
-бинарных пакетов. `legacy_compare.js` показывает на цифрах, что было не так
-в 1.8.8 (двойная доставка, утечка обработчика, накопление подписок).
+`@sparticuz/chromium` — это Chromium без системного браузера (нужен, когда
+`google-chrome` не установлен). Если браузер в системе есть, достаточно
+`CHROME_PATH=/usr/bin/google-chrome make test-browser`.
 
-Тесты — единственный способ доверять изменениям: `make test` запускает всё
-(Python + jsdom), `make test-browser` — прогон в настоящем браузере.
+### Уровни
+
+| Команда | Что проверяет |
+|---|---|
+| `node tests/js/harness.js` | юзерскрипт под jsdom: перехват сокета, запись, импорт, пауза, seek, побайтовое совпадение пакетов |
+| `node tests/js/legacy_compare.js` | на цифрах показывает дефекты 1.8.8 (двойная доставка, утечка обработчика, накопление подписок) |
+| `node tests/js/format.js` | формат `.sbrec` на эталонной записи: gzip, обязательные кадры, порядок, приватность, отказ битым файлам |
+| `node tests/browser/run.js` | **настоящий Chromium**: запись, реплей, реконнект, пауза/перемотка |
 
 ### Проверено в настоящем Chromium
 
-`make test-browser` поднимает настоящий Chromium (`HeadlessChrome`), отдаёт
-«сайт» по HTTPS с реальным TLS-хендшейком и игровой сервер по WSS — на тех же
-доменах, что в игре (`starblast.io`, `eu-11.starblast.io`, через
-`--host-resolver-rules`). Клиент играет по настоящему протоколу Starblast, а
-запись и реплей идут тем же кодом, что и в бою.
+`make test-browser` поднимает настоящий Chromium (`HeadlessChrome`) и рядом с
+ним два настоящих сетевых сервиса на **тех же доменах**, что в игре —
+`starblast.io` и `eu-11.starblast.io` (Chromium идёт с
+`--host-resolver-rules`, поэтому в коде рекордера фигурируют настоящие адреса):
+HTTPS-сайт с реальным TLS и WSS-сервер игры с настоящим протоколом Starblast.
+Клиент в браузере играет по-настоящему: `join` → `welcome` → `entered` →
+бинарный поток, `ping`/`pong`, статус ввода ~30 Гц.
 
 **61/61 проверка зелёная**: запись (`arraybuffer` и `blob`) — 16+16, реплей —
 9+9, реконнект — 5, пауза/перемотка через `reload`+IndexedDB — 6. В том числе:
-файл действительно gzip, Python читает его и не находит ошибок, приватность
-(`ecp_key`, `steamid`) вычищена, реплей доставляет ровно столько кадров,
-сколько записано, и **не открывает ни одного реального соединения**.
+файл действительно gzip, реплей доставляет ровно столько кадров, сколько
+записано, во время реплея **не открывается ни одного реального соединения**,
+`ecp_key`/`steamid` вычищены, обе сессии реконнекта лежат в одном файле.
 
 Настоящий движок сразу нашёл то, чего не видел jsdom: `getter`-only свойства и
 `Illegal invocation` на accessor'ах `WebSocket.prototype` в `FakeSocket`, потерю
@@ -157,42 +132,34 @@ make test-browser
 невыставленный `meta.bootstrap`, а также автозапуск реплея вместо игры из-за
 оставшегося флага `replayArmed`. Все исправлено.
 
-Оговорка: настоящий `https://starblast.io/` из этой песочницы недоступен
-(сеть закрыта), поэтому «настоящий сайт» эмулируется на тех же доменах с тем же
-протоколом — это максимум без сетевого доступа. На машине с интернетом
-достаточно поставить юзерскрипт и сыграть матч. Подробности и переменные
-окружения — `tests/browser/README.md`.
+Оговорка: настоящий `https://starblast.io/` из песочницы, где гоняются тесты,
+недоступен (сеть закрыта), поэтому сайт и сервер эмулируются на тех же доменах
+тем же протоколом — это максимум без сетевого доступа. На машине с интернетом
+проверка сводится к «поставить юзерскрипт и сыграть матч»: код записи и реплея
+тот же. Подробности и переменные окружения — `tests/browser/README.md`.
 
 ---
 
 ## Структура
 
 ```
-Recorder.js                  юзерскрипт 2.0 (основной код)
+Recorder.js                  юзерскрипт 2.0 (основной код, продукт)
 Recorder(disabled).js        версия 1.8.8 для сравнения
-sbrec/
-  protocol.py                декодер/кодировщик пакетов
-  recording.py               форматы v1/v2, потоковая запись
-  state.py                   headless-клиент: состояние мира, события
-  moments.py                 поиск и ранжирование моментов
-  clips.py                   нарезка клипов (partial / playable)
-  playback.py                модель 1.8.8, модель 2.0, проверки
-  report.py                  HTML-отчёт
-  packetgen.py               синтетический матч (демо и тесты)
-  ws.py                      WebSocket на stdlib (TLS, маски, фрагменты)
-  live.py                    запись реальной игры спектатором
-  cli.py                     python -m sbrec …
+docs/
+  ANALYSIS.md                разбор 1.8.8 + что изменено в 2.0 + прогон в Chromium
+  PROTOCOL.md                протокол Starblast.io
+  FORMAT.md                  формат записи sbrec v1/v2
 tests/
-  test_all.py                Python-тесты
   js/harness.js              прогон юзерскрипта под jsdom
   js/legacy_compare.js       измерение дефектов 1.8.8
-  browser/mock_site.py       HTTPS+WSS риг на доменах starblast.io
-  browser/run.js             E2E в настоящем Chromium (61 проверка)
-  browser/rec_query.py       запросы к записанному .sbrec
-docs/
-  ANALYSIS.md                разбор 1.8.8 в реальной игре + что изменено
-  PROTOCOL.md                протокол Starblast.io
-  FORMAT.md                  формат записи
+  js/format.js               проверки формата .sbrec
+  lib/rec_check.js           чтение и проверки записи (общий модуль)
+  fixtures/demo.sbrec        эталонная запись для проверок формата
+  browser/rig.js             HTTPS-сайт + WSS-игра на доменах starblast.io
+  browser/run.js             e2e в настоящем Chromium (61 проверка)
+  browser/ws_server.js       WebSocket на голом node:tls (без npm)
+  browser/site_client.js     клиент игры для стенда
+  browser/README.md          как поднять стенд и что он не проверяет
 ```
 
 ---
@@ -203,7 +170,7 @@ docs/
   пакетами, поэтому на 4×+ возможны визуальные рывки.
 * Перемотка = перезагрузка страницы (дельта-поток).
 * Протокол игры не документирован; неизвестные пакеты сохраняются, но не
-  дают меток. `sbrec analyze` покажет их отдельно.
+  дают меток.
 * Инструмент записывает **собственные** сессии и не даёт преимуществ в бою:
   реплей — отдельный режим без сети.
 
