@@ -2,7 +2,7 @@
 // @name            Starblast Game Recorder
 // @name:ru         Starblast Game Recorder
 // @namespace       https://greasyfork.org/ru/users/1252274-julia1233
-// @version         2.0.0
+// @version         2.1.0
 // @description     Recording + faithful replay of Starblast.io (clips, highlights, protocol-aware)
 // @description:ru  Запись и достоверное воспроизведение Starblast.io: клипы, авто-моменты, понимание протокола
 // @author          Julia1233
@@ -16,7 +16,7 @@
 // ==/UserScript==
 
 /*
- * Starblast Game Recorder 2.0.0
+ * Starblast Game Recorder 2.1.0
  * Copyright (c) 2025 Julia1233
  *
  * This program is free software: you can redistribute it and/or modify it
@@ -65,6 +65,12 @@
  * 9. Приватность: из join-кадра вычищаются ecp_key, ecp_custom, steamid.
  * 10. Формат sbrec v2: base64 + gzip (в 3–5 раз меньше), метаданные,
  *     обратная совместимость импорта v1.
+ *
+ * 2.1 — только интерфейс: панель переработана (чипы состояния, плитки
+ * счётчиков, блок реплея с полосой, разделы «моменты»/«клипы»/«настройки»),
+ * сообщения стали человеческими (иконка + суть + подробность, разные виды
+ * для успеха/предупреждения/ошибки), добавлены хоткеи-подсказки, оверлей
+ * drag&drop и режим уменьшенной анимации. Логика записи и реплея не менялась.
  * ---------------------------------------------------------------------------
  */
 
@@ -78,7 +84,7 @@
      * 0. УТИЛИТЫ
      * ================================================================== */
 
-    const VERSION = '2.0.0';
+    const VERSION = '2.1.0';
     const LOGP = '%c[SBREC]';
     const LOGC = 'color:#37f28d;font-weight:bold';
     const log = (...a) => console.log(LOGP, LOGC, ...a);
@@ -512,7 +518,13 @@
                 detail: m.detail || '',
             }, m);
             this.marks.push(item);
-            if (!m.silent) UI.toast(item);
+            if (!m.silent) {
+                UI.toast({
+                    icon: TOAST_ICON[item.kind] || 'dot',
+                    label: item.label, detail: item.detail,
+                    kind: item.kind === 'death' ? 'warn' : 'ok',
+                });
+            }
             if (CFG.autoClipOnKill && item.weight >= CFG.autoClipScore &&
                 !m.noAutoClip) {
                 this.scheduleAutoClip(item);
@@ -991,7 +1003,7 @@
                 createdAt: Date.now(),
             };
             ClipStore.add(entry);
-            UI.notice('🎬 ' + entry.title + ' · ' + fmtTime(entry.dur) +
+            UI.notice('Клип «' + entry.title + '» · ' + fmtTime(entry.dur) +
                 ' · ' + fmtBytes(entry.size) + ' — в разделе «клипы»');
             return entry;
         },
@@ -1031,14 +1043,14 @@
 
         async save({ t0 = 0, t1 = null, title = '', auto = false } = {}) {
             if (!Session_.ring.frames.length) {
-                UI.notice('Буфер пуст — нечего сохранять');
+                UI.notice('Буфер пуст — сохранять пока нечего', 'warn');
                 return;
             }
             t1 = t1 === null ? Session_.ring.durationMs : t1;
             t0 = clamp(t0, 0, Math.max(0, t1 - 1));
             const obj = this.build(t0, t1, title);
             if (!obj.frames.length) {
-                UI.notice('В выбранном окне нет кадров');
+                UI.notice('В этом окне нет кадров', 'warn');
                 return;
             }
             const { bytes, gz, rawBytes } = await this.serialize(obj);
@@ -1056,11 +1068,11 @@
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 4000);
-            const info = '💾 ' + name + ' · ' + fmtBytes(bytes.length) +
-                ' (данные ' + fmtBytes(rawBytes) + ')' + (gz ? ' gzip' : '');
-            UI.notice(info);
+            const info = name + ' · ' + fmtBytes(bytes.length) +
+                ' (данные ' + fmtBytes(rawBytes) + ')' + (gz ? ' · gzip' : '');
+            UI.notice('Сохранено: ' + info);
             if (!auto) console.debug('[SBREC] meta', obj.meta);
-            if (auto) UI.flash('клип сохранён');
+            if (auto) UI.flash('Клип сохранён', info);
         },
     };
 
@@ -1224,14 +1236,14 @@
 
         prepare(rec) {
             if (!rec || !rec.frames || !rec.frames.length) {
-                UI.notice('Запись пуста');
+                UI.notice('В файле нет кадров', 'err');
                 return false;
             }
             this.recording = rec;
             this.info = this.analyzeFrames(rec.frames);
             this.recording.meta = this.recording.meta || {};
             if (!this.info.hasBootstrap) {
-                UI.notice('⚠️ В записи нет welcome: клиент не войдёт в мир');
+                UI.notice('В записи нет welcome — клиент не войдёт в мир', 'warn');
             }
             return true;
         },
@@ -1271,7 +1283,7 @@
             const tries = attempt || 0;
             if (!this.armed || this.state !== 'armed') return;
             if (tries > 40) {
-                UI.notice('Нажмите «Играть» в меню — соединение подменится записью');
+                UI.notice('Нажми «Играть» в меню — соединение подменится записью');
                 return;
             }
             const cands = Array.from(document.querySelectorAll(
@@ -1410,7 +1422,7 @@
 
         seek(seconds) {
             const t = clamp(seconds * 1000, 0, this.info.duration);
-            UI.notice('Перемотка на ' + fmtTime(t) + ' → перезапуск страницы');
+            UI.notice('Перемотка на ' + fmtTime(t) + ' — страница перезагрузится');
             try { sessionStorage.setItem('sbrec_seek', String(t)); } catch (e) {}
             this.arm(this.recording, { seekTo: t, autoStart: true });
             Idb.saveReplay(this.recording).then(() => location.reload());
@@ -1420,7 +1432,7 @@
             this.state = 'done';
             clearTimeout(this.timer);
             UI.setReplayUI();
-            UI.notice('Запись закончилась · доставлено ' + this._delivered + ' кадров');
+            UI.notice('Запись закончилась · отдано ' + this._delivered + ' кадров');
             log('replay finished', {
                 delivered: this._delivered, total: this.queue.length,
             });
@@ -1516,7 +1528,7 @@
         rec.meta.name = rec.meta.name || file.name;
         Replay.prepare(rec);
         await Idb.saveReplay(rec);
-        UI.notice('📥 Импортировано: ' + rec.frames.length + ' кадров, ' +
+        UI.notice('Импортировано: ' + rec.frames.length + ' кадров · ' +
             fmtTime(rec.frames.length ? rec.frames[rec.frames.length - 1].t : 0));
         UI.setReplayUI();
         return rec;
@@ -1571,6 +1583,78 @@
      * 9. ИНТЕРФЕЙС
      * ================================================================== */
 
+    /* Иконки — инлайновые SVG, а не эмодзи: эмодзи зависят от шрифтов
+     * системы (на Linux без emoji-шрифтов вместо них «тофу»), а SVG всегда
+     * одинаковы, наследуют цвет и масштабируются вместе с интерфейсом. */
+    const ICON_PATHS = {
+        rec: '<circle cx="8" cy="8" r="4.6" fill="currentColor"/>',
+        save: '<path d="M3.2 2.8h8.2l1.8 1.8v8.6H3.2z" fill="none" ' +
+            'stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>' +
+            '<path d="M5.6 2.8v3.6h4.6V2.8M5.6 13.2V9.2h4.8v4" fill="none" ' +
+            'stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+        load: '<path d="M8 1.8v6.6M5.2 6.1 8 8.9l2.8-2.8" fill="none" ' +
+            'stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' +
+            '<path d="M2.8 10.6v3h10.4v-3" fill="none" stroke="currentColor" ' +
+            'stroke-width="1.3" stroke-linecap="round"/>',
+        play: '<path d="M5.2 2.9 12.4 8l-7.2 5.1z" fill="currentColor"/>',
+        pause: '<rect x="4.3" y="3.2" width="2.6" height="9.6" rx=".6" ' +
+            'fill="currentColor"/><rect x="9.1" y="3.2" width="2.6" ' +
+            'height="9.6" rx=".6" fill="currentColor"/>',
+        stop: '<rect x="4.1" y="4.1" width="7.8" height="7.8" rx="1.4" ' +
+            'fill="currentColor"/>',
+        kill: '<path d="M8 1.5l1.8 2.5v6.2H6.2V4z" fill="currentColor"/>' +
+            '<rect x="4.2" y="10.1" width="7.6" height="1.5" rx=".75" ' +
+            'fill="currentColor"/><rect x="7.2" y="11.6" width="1.6" ' +
+            'height="3" rx=".8" fill="currentColor"/>',
+        death: '<path d="M8 1.9a5.1 5.1 0 0 0-5.1 5.1v1.9c0 .95.52 1.8 1.3 ' +
+            '2.24v2.1c0 .5.4.9.9.9h1v-1.9h1.2v1.9h1.4v-1.9h1.2v1.9h1c.5 0 ' +
+            '.9-.4.9-.9v-2.1c.78-.44 1.3-1.29 1.3-2.24V7A5.1 5.1 0 0 0 8 ' +
+            '1.9z" fill="none" stroke="currentColor" stroke-width="1.15" ' +
+            'stroke-linejoin="round"/>' +
+            '<circle cx="6.2" cy="6.5" r="1.15" fill="currentColor"/>' +
+            '<circle cx="9.8" cy="6.5" r="1.15" fill="currentColor"/>',
+        chat: '<path d="M2.7 3.5h10.6v7H7.5L4.3 13.2v-2.7H2.7z" fill="none" ' +
+            'stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+        alien: '<path d="M8 2C5.2 2 3.1 4.3 3.1 7.2c0 3.3 2.9 6.5 4.9 6.5s4.9' +
+            '-3.2 4.9-6.5C12.9 4.3 10.8 2 8 2z" fill="none" ' +
+            'stroke="currentColor" stroke-width="1.2"/>' +
+            '<circle cx="6.3" cy="6.6" r="1.05" fill="currentColor"/>' +
+            '<circle cx="9.7" cy="6.6" r="1.05" fill="currentColor"/>',
+        station: '<rect x="2.7" y="2.7" width="10.6" height="10.6" rx="2.2" ' +
+            'fill="none" stroke="currentColor" stroke-width="1.2"/>' +
+            '<path d="M8 5.3v5.4M5.3 8h5.4" stroke="currentColor" ' +
+            'stroke-width="1.2" stroke-linecap="round"/>',
+        wave: '<path d="M1.7 10.6c1.6-3.9 3.2-3.9 4.8 0s3.2 3.9 4.8 0" ' +
+            'fill="none" stroke="currentColor" stroke-width="1.3" ' +
+            'stroke-linecap="round"/>',
+        dot: '<circle cx="8" cy="8" r="2.6" fill="currentColor"/>',
+        level: '<path d="M8 1.9l1.85 3.8 4.2.6-3.05 2.95.72 4.2L8 11.4' +
+            'l-3.72 2.05.72-4.2L1.95 6.3l4.2-.6z" fill="currentColor"/>',
+    };
+
+    /** Какая иконка показывается во всплывающем сообщении для типа метки. */
+    const TOAST_ICON = {
+        kill: 'kill', multikill: 'kill', death: 'death', level: 'level',
+        chat: 'chat', alien: 'alien', module: 'station', station: 'station',
+        wave: 'wave', welcome: 'play', entered: 'play', survival: 'wave',
+    };
+
+    /** Инлайновая иконка 16×16 (цвет наследуется от текста). */
+    function icon(name, cls) {
+        const body = ICON_PATHS[name];
+        if (!body) return '';
+        return '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 16 16" ' +
+            'aria-hidden="true">' + body + '</svg>';
+    }
+
+    /** Время для плиток: 2:04 — без десятых, они нужны только в метках. */
+    function fmtClock(ms) {
+        const total = Math.max(0, Math.round((ms || 0) / 1000));
+        const m = Math.floor(total / 60);
+        const sec = total % 60;
+        return m + ':' + String(sec).padStart(2, '0');
+    }
+
     const UI = {
         el: null,
         visible: false,
@@ -1584,8 +1668,20 @@
             root.innerHTML = this.html();
             document.body.appendChild(root);
             this.el = root;
+            // Тост живёт вне панели: у панели overflow:hidden и
+            // backdrop-filter, из-за которых фиксированный элемент внутри
+            // обрезался бы её границами.
+            if (!this._toastEl) {
+                this._toastEl = document.createElement('div');
+                this._toastEl.id = 'sbrec-toast';
+                document.body.appendChild(this._toastEl);
+            }
             this.bind();
-            this.setVisible(false);
+            // именно скрываем, но НЕ сохраняем в localStorage: иначе проверка
+            // «первый запуск» в boot() всегда видит уже записанный false и
+            // панель не показывается новому пользователю ни разу.
+            this.el.classList.remove('show');
+            this.visible = false;
             this.refresh();
             this.loop();
         },
@@ -1593,126 +1689,278 @@
         html() {
             return `
 <style>
-#sbrec-ui{position:fixed;top:14px;right:14px;z-index:2147483000;width:330px;
- background:rgba(8,13,20,.96);border:1px solid #1c3a2a;border-radius:12px;
- color:#d8ecdf;font:12px/1.45 ui-monospace,Menlo,monospace;
- box-shadow:0 12px 40px rgba(0,0,0,.7),0 0 0 1px rgba(55,242,141,.08) inset;
- display:none;backdrop-filter:blur(6px)}
-#sbrec-ui.show{display:block}
+#sbrec-ui{--bg:rgba(7,12,17,.95);--line:#1c3b2d;--line2:#15302a;
+ --fg:#dcecE1;--dim:#7f9d8d;--ac:#37f28d;--ac2:#1f9d61;
+ --warn:#ffbe5c;--err:#ff8080;
+ position:fixed;top:14px;right:14px;z-index:2147483000;width:344px;
+ background:var(--bg);border:1px solid var(--line);border-radius:16px;
+ color:var(--fg);overflow:hidden;display:none;
+ backdrop-filter:blur(10px) saturate(120%);
+ box-shadow:0 18px 50px rgba(0,0,0,.65),0 1px 0 rgba(255,255,255,.04) inset,
+  0 0 0 1px rgba(55,242,141,.06) inset;
+ font:12px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+ font-variant-numeric:tabular-nums}
+#sbrec-ui.show{display:block;animation:sb-in .16s ease-out}
+@keyframes sb-in{from{opacity:0;transform:translateY(-6px) scale(.99)}
+ to{opacity:1;transform:none}}
 #sbrec-ui *{box-sizing:border-box}
-#sbrec-ui .hd{display:flex;align-items:center;gap:8px;padding:9px 11px;
- background:linear-gradient(180deg,#0f2a1e,#0a1a13);border-radius:12px 12px 0 0;
- cursor:move;border-bottom:1px solid #1c3a2a}
-#sbrec-ui .hd b{color:#37f28d;letter-spacing:.6px;font-size:11.5px}
-#sbrec-ui .hd .dot{width:8px;height:8px;border-radius:50%;background:#3a5566;
- box-shadow:0 0 8px #000 inset}
-#sbrec-ui .hd .dot.on{background:#37f28d;box-shadow:0 0 8px #37f28d}
-#sbrec-ui .hd .sp{flex:1}
-#sbrec-ui .hd button{background:none;border:0;color:#7f9c8c;cursor:pointer;font-size:14px;padding:0 3px}
-#sbrec-ui .bd{padding:10px 11px 12px}
-#sbrec-ui .row{display:flex;gap:6px;margin-bottom:6px}
-#sbrec-ui button.b{flex:1;padding:7px 6px;border-radius:7px;cursor:pointer;
- border:1px solid #23503a;background:#10251b;color:#b8e8cd;font:11.5px ui-monospace;
- transition:background .12s}
-#sbrec-ui button.b:hover{background:#16301f;border-color:#37f28d}
-#sbrec-ui button.b:disabled{opacity:.4;cursor:default}
-#sbrec-ui button.p{background:#123523;border-color:#2b7d52;color:#d5ffe8}
-#sbrec-ui button.d{background:#2a1414;border-color:#5c2222;color:#ffc9c9}
-#sbrec-ui .stat{display:flex;justify-content:space-between;color:#7f9c8c;
- font-size:10.5px;margin-bottom:7px}
-#sbrec-ui .stat b{color:#cfeede;font-weight:500}
-#sbrec-ui input[type=range]{width:100%;accent-color:#37f28d;height:16px}
-#sbrec-ui .marks{max-height:132px;overflow:auto;border-top:1px solid #16301f;margin-top:8px;padding-top:6px}
-#sbrec-ui .mk{display:flex;gap:7px;padding:2px 0;cursor:pointer;border-radius:4px}
-#sbrec-ui .mk:hover{background:#0f2a1e}
-#sbrec-ui .mk i{color:#7f9c8c;font-style:normal;min-width:46px;font-size:10.5px}
-#sbrec-ui .mk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#sbrec-ui .mk b{color:#37f28d;font-weight:500}
-#sbrec-ui details{margin-top:8px;border-top:1px solid #16301f;padding-top:6px}
-#sbrec-ui .clip{display:flex;gap:6px;align-items:center;padding:3px 0;font-size:11px}
+#sbrec-ui b{font-weight:600}
+#sbrec-ui svg.ic{width:14px;height:14px;flex:0 0 auto;display:block}
+#sbrec-ui .chip svg.ic{width:11px;height:11px;opacity:.85}
+#sbrec-ui .b svg.ic{opacity:.92}
+#sbrec-ui .hd svg.ic{width:12px;height:12px}
+/* заголовок */
+#sbrec-ui .hd{display:flex;align-items:center;gap:9px;padding:10px 12px;
+ background:linear-gradient(180deg,#0f2b1f,#0a1712);border-bottom:1px solid var(--line);
+ cursor:move;user-select:none}
+#sbrec-ui .ttl{display:flex;align-items:baseline;gap:7px}
+#sbrec-ui .ttl b{color:var(--ac);font-size:11px;letter-spacing:.7px}
+#sbrec-ui .ver{color:#5c7d6c;font:10px ui-monospace;letter-spacing:.2px}
+#sbrec-ui .dot{width:8px;height:8px;border-radius:50%;background:#33504a;
+ transition:background .2s,box-shadow .2s}
+#sbrec-ui .dot.on{background:var(--ac);
+ box-shadow:0 0 8px var(--ac),0 0 0 3px rgba(55,242,141,.12);
+ animation:sb-pulse 2.2s ease-in-out infinite}
+@keyframes sb-pulse{0%,100%{box-shadow:0 0 8px var(--ac),0 0 0 3px rgba(55,242,141,.12)}
+ 50%{box-shadow:0 0 13px var(--ac),0 0 0 5px rgba(55,242,141,.05)}}
+#sbrec-ui .sp{flex:1}
+#sbrec-ui .hd .x{background:none;border:0;color:#6d8b7d;font-size:15px;line-height:1;
+ padding:2px 5px;border-radius:6px;cursor:pointer;transition:color .12s,background .12s}
+#sbrec-ui .hd .x:hover{color:#dff7ea;background:#12301f}
+#sbrec-ui .hd .x:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+/* тело */
+#sbrec-ui .bd{padding:11px 12px 12px;max-height:calc(100vh - 64px);overflow:auto;
+ scrollbar-width:thin;scrollbar-color:#1f4534 transparent}
+#sbrec-ui .bd::-webkit-scrollbar{width:8px}
+#sbrec-ui .bd::-webkit-scrollbar-thumb{background:#1f4534;border-radius:4px}
+/* состояние и счётчики */
+#sbrec-ui .chips{display:flex;align-items:center;gap:7px;margin-bottom:9px}
+#sbrec-ui .chip{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;
+ border-radius:999px;background:#0b1a14;border:1px solid var(--line2);
+ color:var(--dim);font:10.5px/1.3 ui-monospace}
+#sbrec-ui .chip b{color:#d8f2e4;font-size:11px}
+#sbrec-ui .chip.st{margin-left:auto;border-style:dashed;color:#8fb8a2}
+#sbrec-ui .chip.st.warn{color:var(--warn);border-color:#4a3a22}
+#sbrec-ui .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:9px}
+#sbrec-ui .s{background:linear-gradient(180deg,#0c1c15,#091510);
+ border:1px solid var(--line2);border-radius:10px;padding:6px 8px}
+#sbrec-ui .s .lb{display:block;font-size:9px;letter-spacing:1px;
+ text-transform:uppercase;color:#5f7f6e;margin-bottom:1px}
+#sbrec-ui .s b{display:block;color:#e9fff3;font:600 13px/1.25 ui-monospace}
+/* кнопки */
+#sbrec-ui .row{display:flex;gap:7px;margin-bottom:7px}
+#sbrec-ui .b{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+ padding:8px;border-radius:10px;border:1px solid var(--line);cursor:pointer;
+ background:linear-gradient(180deg,#12291f,#0d1e17);color:#c9e8d8;
+ font-family:inherit;font-size:11px;font-weight:600;letter-spacing:.3px;line-height:1;
+ transition:background .14s,border-color .14s,color .14s,transform .06s}
+#sbrec-ui .b:hover{border-color:#2f7d57;color:#eafff4;
+ background:linear-gradient(180deg,#17372a,#102a20)}
+#sbrec-ui .b:active{transform:translateY(1px)}
+#sbrec-ui .b:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+#sbrec-ui .b.primary{border-color:#2f7d57;color:#f0fff7;
+ background:linear-gradient(180deg,#1d6b46,#155034);
+ box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
+#sbrec-ui .b.primary:hover{background:linear-gradient(180deg,#248157,#186040)}
+#sbrec-ui .b.danger{border-color:#552a2a;color:#ffc9c9;
+ background:linear-gradient(180deg,#2a1414,#1e1010)}
+#sbrec-ui .b.danger:hover{border-color:#8a3a3a;color:#ffe3e3}
+#sbrec-ui .b:disabled{opacity:.45;cursor:not-allowed}
+/* реплей */
+#sbrec-ui .rp{display:none;margin:2px 0 9px;padding:9px;border:1px solid var(--line2);
+ border-radius:12px;background:linear-gradient(180deg,#0b1c15,#081410)}
+#sbrec-ui .rp.show{display:block;animation:sb-in .14s ease-out}
+#sbrec-ui .rp-hd{display:flex;align-items:center;gap:7px;margin-bottom:7px;
+ font-size:9.5px;letter-spacing:1px;text-transform:uppercase;color:#5f7f6e}
+#sbrec-ui .rp-hd b{color:var(--ac);font-size:11px;letter-spacing:0;text-transform:none}
+#sbrec-ui .rp-hd .time{margin-left:auto;color:#9dc4b0;font:10.5px ui-monospace;
+ letter-spacing:0;text-transform:none}
+#sbrec-ui input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:16px;
+ background:transparent;cursor:pointer;padding:0}
+#sbrec-ui input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;
+ background:#17362a}
+#sbrec-ui input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;
+ margin-top:-4px;border-radius:50%;background:var(--ac);
+ box-shadow:0 0 6px rgba(55,242,141,.55)}
+#sbrec-ui input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 10px rgba(55,242,141,.8)}
+#sbrec-ui input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#17362a}
+#sbrec-ui input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;
+ background:var(--ac)}
+#sbrec-ui input[type=range]:focus-visible{outline:2px solid var(--ac);outline-offset:3px;
+ border-radius:6px}
+/* моменты */
+#sbrec-ui .sect{border-top:1px solid var(--line2);margin-top:9px;padding-top:8px}
+#sbrec-ui .sect-hd{display:flex;justify-content:space-between;font-size:9px;
+ letter-spacing:1px;text-transform:uppercase;color:#5c7b6b;margin-bottom:4px}
+#sbrec-ui .marks{max-height:126px;overflow:auto;padding-right:2px}
+#sbrec-ui .marks:empty::after{content:'пока пусто — моменты появятся в бою';
+ display:block;color:#4f6a5c;font-size:10.5px;padding:3px 2px}
+#sbrec-ui .mk{display:flex;align-items:baseline;gap:8px;padding:3px 6px;
+ border-radius:7px;cursor:pointer;transition:background .1s}
+#sbrec-ui .mk:hover{background:#10251b}
+#sbrec-ui .mk i{font:10.5px ui-monospace;font-style:normal;color:#6d8d7d;min-width:42px}
+#sbrec-ui .mk .k{width:6px;height:6px;border-radius:50%;flex:0 0 auto;
+ margin-top:5px;background:#4f6a5c}
+#sbrec-ui .mk .k.kill{background:#ff7d6b}
+#sbrec-ui .mk .k.death{background:#b48cff}
+#sbrec-ui .mk .k.level{background:#ffd166}
+#sbrec-ui .mk .k.chat{background:#6fb2ff}
+#sbrec-ui .mk .k.alien{background:#7ef0c0}
+#sbrec-ui .mk .k.station{background:#9ad0ff}
+#sbrec-ui .mk .k.wave{background:#ffa8d0}
+#sbrec-ui .mk .k.module{background:#9ad0ff}
+#sbrec-ui .mk .k.multikill{background:#ff9f43}
+#sbrec-ui .mk .k.welcome,#sbrec-ui .mk .k.entered{background:#37f28d}
+#sbrec-ui .mk .k.survival{background:#c9a0ff}
+#sbrec-ui .mk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c8e6d6}
+/* клипы и настройки */
+#sbrec-ui details{margin-top:9px;border-top:1px solid var(--line2);padding-top:7px}
+#sbrec-ui summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;
+ font-size:9.5px;letter-spacing:1px;text-transform:uppercase;color:#6d8d7d;outline:none}
+#sbrec-ui summary::-webkit-details-marker{display:none}
+#sbrec-ui summary::before{content:'▸';font-size:9px;transition:transform .12s}
+#sbrec-ui details[open] summary::before{transform:rotate(90deg)}
+#sbrec-ui summary:hover{color:#a9d8bf}
+#sbrec-ui summary span{color:#4f6a5c}
+#sbrec-ui summary:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:5px}
+#sbrec-ui .clip{display:flex;align-items:center;gap:6px;padding:4px 2px;font-size:11px}
 #sbrec-ui .clip .nm{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#sbrec-ui .clip .tm{color:#7f9c8c;font-size:10.5px}
-#sbrec-ui .clip button{background:#10251b;border:1px solid #23503a;color:#b8e8cd;
- border-radius:5px;cursor:pointer;font-size:11px;padding:1px 5px}
-#sbrec-ui .clip button:hover{border-color:#37f28d}
-#sbrec-ui summary{cursor:pointer;color:#7f9c8c;font-size:11px;outline:none}
-#sbrec-ui label.opt{display:flex;align-items:center;gap:7px;margin:6px 0;font-size:11px;color:#b8d8c6}
-#sbrec-ui label.opt input{accent-color:#37f28d}
-#sbrec-ui .note{margin-top:7px;padding:6px 8px;background:#0d2019;border-radius:6px;
- font-size:10.5px;color:#8fc4a9;min-height:26px}
-#sbrec-ui .rp{display:none;border-top:1px solid #16301f;margin-top:8px;padding-top:7px}
-#sbrec-ui .rp.show{display:block}
-#sbrec-ui .toast{position:fixed;right:16px;top:auto;bottom:20px;z-index:2147483001;
- background:rgba(8,20,14,.96);border:1px solid #2b7d52;color:#d5ffe8;padding:8px 12px;
- border-radius:9px;font:12px ui-monospace;opacity:0;transform:translateY(8px);
- transition:opacity .18s,transform .18s;pointer-events:none;max-width:340px}
-#sbrec-ui .toast.on{opacity:1;transform:translateY(0)}
+#sbrec-ui .clip .tm{color:#6d8d7d;font:10.5px ui-monospace}
+#sbrec-ui .clip button{background:#10251b;border:1px solid var(--line2);color:#bfe0cd;
+ border-radius:6px;cursor:pointer;font-size:11px;line-height:1.2;padding:2px 6px;
+ transition:border-color .12s,color .12s}
+#sbrec-ui .clip button:hover{border-color:var(--ac);color:#eafff4}
+#sbrec-ui label.opt{display:flex;align-items:center;gap:8px;padding:4px 0;
+ font-size:11px;color:#b9d8c7}
+#sbrec-ui label.opt input[type=checkbox]{accent-color:var(--ac);width:13px;height:13px;
+ margin:0}
+#sbrec-ui .num{width:58px;background:#0a1a13;border:1px solid var(--line2);
+ color:#d8f2e4;border-radius:6px;padding:2px 6px;font:11px ui-monospace}
+#sbrec-ui .num:focus{outline:1px solid var(--ac);border-color:var(--ac)}
+/* подсказка и хоткеи */
+#sbrec-ui .note{margin-top:10px;padding:7px 9px;border-radius:9px;background:#0a1712;
+ border:1px solid var(--line2);color:#93bfa9;font-size:10.5px;min-height:30px;
+ display:flex;align-items:center;transition:color .15s,border-color .15s,background .15s}
+#sbrec-ui .note.warn{color:#ffd7a0;border-color:#4a3a22;background:#1b1509}
+#sbrec-ui .note.err{color:#ffbdbd;border-color:#4d2222;background:#1b0f0f}
+#sbrec-ui .hints{display:flex;flex-wrap:wrap;gap:4px 9px;margin-top:7px;
+ color:#4f6a5c;font-size:10px}
+#sbrec-ui .hints kbd{background:#0d1f18;border:1px solid var(--line2);border-radius:4px;
+ padding:0 4px;color:#8fb8a2;font:9.5px ui-monospace}
+/* всплывающее сообщение */
+#sbrec-toast{position:fixed;right:14px;bottom:16px;z-index:2147483001;max-width:346px;
+ display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:11px;
+ background:rgba(8,20,14,.97);border:1px solid #2b7d52;color:#e6fff2;
+ box-shadow:0 10px 30px rgba(0,0,0,.55);
+ font:12px/1.35 Inter,system-ui,-apple-system,sans-serif;
+ opacity:0;transform:translateY(10px) scale(.98);pointer-events:none;
+ transition:opacity .18s,transform .18s}
+#sbrec-toast.on{opacity:1;transform:none}
+#sbrec-toast .ic{font-size:14px;line-height:1;display:flex}
+#sbrec-toast svg.ic{width:16px;height:16px}
+#sbrec-toast .ic .tx-i{font-size:14px}
+#sbrec-toast .tx{display:flex;flex-direction:column;gap:1px;min-width:0}
+#sbrec-toast .tx small{color:#8fb8a2;font-size:10.5px}
+#sbrec-toast.warn{border-color:#7d5b22;color:#ffe6bd}
+#sbrec-toast.err{border-color:#7d2b2b;color:#ffd0d0}
+@media (prefers-reduced-motion:reduce){#sbrec-ui *{animation:none!important;
+ transition:none!important}}
+@media (max-width:520px){#sbrec-ui{left:8px!important;right:8px!important;
+ width:auto!important;top:8px!important}#sbrec-ui .bd{max-height:calc(100vh - 56px)}}
 #sbrec-drop{position:fixed;inset:0;z-index:2147482999;display:none;
- background:rgba(4,10,7,.72);border:2px dashed #37f28d;color:#37f28d;
- font:16px ui-monospace;align-items:center;justify-content:center}
+ align-items:center;justify-content:center;flex-direction:column;gap:6px;
+ background:rgba(3,9,6,.8);backdrop-filter:blur(3px);border:2px dashed #37f28d;
+ color:#37f28d;font:14px/1.6 Inter,system-ui,sans-serif;text-align:center}
 #sbrec-drop.on{display:flex}
+#sbrec-drop b{font-size:16px;letter-spacing:.4px}
+#sbrec-drop small{color:#8fb8a2;font-size:11.5px}
 </style>
 <div class="hd" id="sbrec-hd">
-  <span class="dot" id="sbrec-dot"></span>
-  <b>SB RECORDER ${VERSION}</b>
+  <span class="dot" id="sbrec-dot" title="состояние"></span>
+  <span class="ttl"><b>SB RECORDER</b><span class="ver">${VERSION}</span></span>
   <span class="sp"></span>
-  <button id="sbrec-hide" title="Скрыть (Shift+R)">×</button>
+  <button class="x" id="sbrec-hide" title="Скрыть (Shift+R)"
+    aria-label="Скрыть панель">×</button>
 </div>
 <div class="bd">
-  <div class="stat">
-    <span>буфер <b id="sbrec-buf">0с</b></span>
-    <span>кадры <b id="sbrec-fr">0</b></span>
-    <span>размер <b id="sbrec-sz">0 КБ</b></span>
+  <div class="chips">
+    <span class="chip" title="убийства">${icon('kill')}<b id="sbrec-k">0</b></span>
+    <span class="chip" title="смерти">${icon('death')}<b id="sbrec-d">0</b></span>
+    <span class="chip" title="уровень">${icon('level')}<b id="sbrec-l">1</b></span>
+    <span class="chip st" id="sbrec-note">меню</span>
   </div>
-  <div class="stat">
-    <span>⚔️ <b id="sbrec-k">0</b></span>
-    <span>💀 <b id="sbrec-d">0</b></span>
-    <span>⭐ <b id="sbrec-l">1</b></span>
-    <span id="sbrec-note">—</span>
+
+  <div class="stats">
+    <div class="s"><span class="lb">буфер</span><b id="sbrec-buf">0:00</b></div>
+    <div class="s"><span class="lb">кадры</span><b id="sbrec-fr">0</b></div>
+    <div class="s"><span class="lb">размер</span><b id="sbrec-sz">0 КБ</b></div>
   </div>
 
   <div class="row">
-    <button class="b p" id="sbrec-clip" title="Shift+C">⏺ КЛИП</button>
-    <button class="b" id="sbrec-save">💾 ВСЁ</button>
+    <button class="b primary" id="sbrec-clip"
+      title="Сохранить клип (Shift+C)">${icon('rec')}<span id="sbrec-clip-lbl">КЛИП</span></button>
+    <button class="b" id="sbrec-save"
+      title="Сохранить весь буфер (Shift+S)">${icon('save')}ВСЁ</button>
   </div>
   <div class="row">
-    <button class="b" id="sbrec-import">📥 ИМПОРТ</button>
-    <button class="b" id="sbrec-replay">▶ РЕПЛЕЙ</button>
+    <button class="b" id="sbrec-import"
+      title="Открыть файл записи или перетащить его в окно">${icon('load')}ИМПОРТ</button>
+    <button class="b" id="sbrec-replay"
+      title="Проиграть импортированную запись (Shift+V)">${icon('play')}РЕПЛЕЙ</button>
   </div>
 
   <div class="rp" id="sbrec-rp">
-    <div class="stat">
-      <span>реплей <b id="sbrec-rp-state">—</b></span>
-      <span><b id="sbrec-rp-time">0 / 0</b></span>
+    <div class="rp-hd">
+      <span>реплей</span><b id="sbrec-rp-state">—</b>
+      <span class="time" id="sbrec-rp-time">0:00 / 0:00</span>
     </div>
-    <input type="range" id="sbrec-rp-seek" min="0" max="1000" value="0">
-    <div class="row" style="margin-top:6px">
-      <button class="b" id="sbrec-rp-pause">⏸</button>
-      <button class="b" id="sbrec-rp-speed">1×</button>
-      <button class="b d" id="sbrec-rp-stop">⏹</button>
+    <input type="range" id="sbrec-rp-seek" min="0" max="1000" value="0"
+      aria-label="позиция реплея">
+    <div class="row" style="margin:7px 0 0">
+      <button class="b" id="sbrec-rp-pause"
+        title="Пауза / продолжить">${icon('pause')}</button>
+      <button class="b" id="sbrec-rp-speed" title="Скорость 0.5×…8×">1×</button>
+      <button class="b danger" id="sbrec-rp-stop"
+        title="Остановить реплей">${icon('stop')}</button>
     </div>
   </div>
 
-  <div class="marks" id="sbrec-marks"></div>
+  <div class="sect">
+    <div class="sect-hd"><span>моменты</span><span id="sbrec-markn">0</span></div>
+    <div class="marks" id="sbrec-marks"></div>
+  </div>
 
   <details id="sbrec-clips-wrap">
-    <summary>клипы (<span id="sbrec-clipn">0</span>)</summary>
+    <summary>клипы <span id="sbrec-clipn">0</span></summary>
     <div id="sbrec-clips"></div>
   </details>
 
   <details>
     <summary>настройки</summary>
-    <label class="opt"><input type="checkbox" id="sbrec-o-autoclip"> авто-клипы на события</label>
-    <label class="opt">пре-ролл <input type="number" id="sbrec-o-preroll" min="2" max="120" step="1" style="width:52px;background:#0b1b13;border:1px solid #23503a;color:#cfeede;border-radius:4px;padding:1px 4px"> с</label>
-    <label class="opt">буфер <input type="number" id="sbrec-o-buffer" min="30" max="1800" step="30" style="width:60px;background:#0b1b13;border:1px solid #23503a;color:#cfeede;border-radius:4px;padding:1px 4px"> с</label>
-    <label class="opt"><input type="checkbox" id="sbrec-o-gzip"> сжатие gzip</label>
-    <label class="opt"><input type="checkbox" id="sbrec-o-mask"> скрывать имена игроков</label>
-    <label class="opt"><input type="checkbox" id="sbrec-o-offline"> оффлайн-лобби для реплея</label>
+    <label class="opt"><input type="checkbox" id="sbrec-o-autoclip">
+      авто-клипы на события</label>
+    <label class="opt">пре-ролл <input type="number" class="num" id="sbrec-o-preroll"
+      min="2" max="120" step="1"> с</label>
+    <label class="opt">буфер <input type="number" class="num" id="sbrec-o-buffer"
+      min="30" max="1800" step="30"> с</label>
+    <label class="opt"><input type="checkbox" id="sbrec-o-gzip">
+      сжатие gzip</label>
+    <label class="opt"><input type="checkbox" id="sbrec-o-mask">
+      скрывать имена игроков</label>
+    <label class="opt"><input type="checkbox" id="sbrec-o-offline">
+      оффлайн-лобби для реплея</label>
   </details>
-  <div class="note" id="sbrec-msg">Shift+R — панель · Shift+C — клип</div>
-</div>
-<div class="toast" id="sbrec-toast"></div>`;
+
+  <div class="note" id="sbrec-msg">Запись идёт. Shift+R — панель, Shift+C — клип</div>
+  <div class="hints">
+    <span><kbd>Shift</kbd><kbd>R</kbd> панель</span>
+    <span><kbd>Shift</kbd><kbd>C</kbd> клип</span>
+    <span><kbd>Shift</kbd><kbd>S</kbd> буфер</span>
+    <span><kbd>Shift</kbd><kbd>V</kbd> реплей</span>
+  </div>
+</div>`;
         },
+
 
         bind() {
             const $ = (id) => this.el.querySelector('#' + id);
@@ -1790,7 +2038,8 @@
             // drop-файл
             const drop = document.createElement('div');
             drop.id = 'sbrec-drop';
-            drop.textContent = 'отпустите файл записи (.sbrec / .json)';
+            drop.innerHTML = '<b>Отпусти файл записи</b>' +
+                '<small>.sbrec · .sbrec.gz · старый .json</small>';
             document.body.appendChild(drop);
             let depth = 0;
             window.addEventListener('dragenter', (e) => {
@@ -1807,7 +2056,9 @@
                 e.preventDefault();
                 depth = 0; drop.classList.remove('on');
                 try { await importFile(e.dataTransfer.files[0]); }
-                catch (err) { this.notice('Ошибка импорта: ' + err.message); }
+                catch (err) {
+                    this.notice('Не удалось прочитать файл: ' + err.message, 'err');
+                }
             });
         },
 
@@ -1818,7 +2069,9 @@
             input.onchange = async () => {
                 if (!input.files || !input.files[0]) return;
                 try { await importFile(input.files[0]); }
-                catch (e) { this.notice('Ошибка импорта: ' + e.message); }
+                catch (e) {
+                    this.notice('Не удалось прочитать файл: ' + e.message, 'err');
+                }
             };
             input.click();
         },
@@ -1826,17 +2079,19 @@
         startReplay() {
             const rec = Replay.recording;
             if (!rec) {
-                this.notice('Сначала импортируйте запись (📥)');
+                this.notice('Сначала импортируй запись: «Импорт» или файл в окно',
+                    'warn');
                 return;
             }
             if (!rec.frames.some(f => f.d === 'in')) {
-                this.notice('⚠️ В записи нет серверных кадров — реплей невозможен');
+                this.notice('В этой записи нет кадров от сервера — играть нечего',
+                    'warn');
                 return;
             }
             if (!this.confirmReplay(rec)) return;
             Replay.arm(rec, { autoStart: true });
             Idb.saveReplay(rec).then(() => {
-                this.notice('Страница перезагрузится, затем нажмите «Играть»');
+                this.notice('Перезагружаю страницу — дальше кнопка «Играть»');
                 setTimeout(() => location.reload(), 700);
             });
         },
@@ -1850,26 +2105,44 @@
             return true;
         },
 
+        /** Всплывающее сообщение: {icon, label, detail, kind: ok|warn|err}. */
         toast(item) {
-            if (!this.el) { log(item.label); return; }
-            if (!this._toastEl) this._toastEl = this.el.querySelector('#sbrec-toast');
+            const o = item || {};
+            if (!this.el) { log(o.label || ''); return; }
             const el = this._toastEl;
             if (!el) return;
-            el.textContent = (item.icon || '•') + ' ' + item.label +
-                (item.detail ? ' · ' + item.detail : '');
-            el.classList.add('on');
+            const kind = o.kind === 'warn' || o.kind === 'err' ? o.kind : 'ok';
+            el.className = 'toast on ' + kind;
+            const ic = ICON_PATHS[o.icon] ? icon(o.icon, 'ti')
+                : '<span class="tx-i">' + this.esc(o.icon || '•') + '</span>';
+            el.innerHTML = '<span class="ic">' + ic + '</span>' +
+                '<span class="tx"><span>' + this.esc(o.label || '') + '</span>' +
+                (o.detail ? '<small>' + this.esc(o.detail) + '</small>' : '') +
+                '</span>';
+            // не наезжаем на панель, если она открыта
+            const panel = this.el.classList.contains('show')
+                ? this.el.getBoundingClientRect() : null;
+            const room = panel && window.innerWidth > 620;
+            el.style.right = (room ? Math.round(panel.width + 26) : 14) + 'px';
             clearTimeout(this._toastT);
-            this._toastT = setTimeout(() => el.classList.remove('on'), 2200);
+            this._toastT = setTimeout(() => el.classList.remove('on'),
+                kind === 'err' ? 4200 : 2600);
         },
 
-        notice(text) {
-            if (!this.el) { log(text); return; }
-            const el = this.$('sbrec-msg');
-            if (el) el.textContent = text;
+        /** Строка-подсказка внизу панели: kind = ok|warn|err. */
+        notice(text, kind) {
             log(text);
+            if (!this.el) return;
+            const el = this.$('sbrec-msg');
+            if (!el) return;
+            el.textContent = text;
+            el.classList.toggle('warn', kind === 'warn');
+            el.classList.toggle('err', kind === 'err');
         },
 
-        flash(text) { this.toast({ icon: '💾', label: text }); },
+        flash(text, detail) {
+            this.toast({ icon: 'save', label: text, detail, kind: 'ok' });
+        },
 
         setVisible(v) {
             this.visible = v;
@@ -1885,18 +2158,24 @@
             const c = Session_.counters;
             const buf = this.$('sbrec-buf');
             if (!buf) return;
-            buf.textContent = fmtTime(Session_.ring.durationMs);
+            buf.textContent = fmtClock(Session_.ring.durationMs);
             this.$('sbrec-fr').textContent = Session_.ring.frames.length;
             this.$('sbrec-sz').textContent = fmtBytes(Session_.ring.bytes);
             this.$('sbrec-k').textContent = c.kills;
             this.$('sbrec-d').textContent = c.deaths;
             this.$('sbrec-l').textContent = c.level;
-            this.$('sbrec-note').textContent = Session_.connected
-                ? (Session_.meta.mode ? String(Session_.meta.mode) : 'в игре')
-                : (Replay.state !== 'idle' ? 'реплей' : 'меню');
+            const st = this.$('sbrec-note');
+            if (st) {
+                st.textContent = Session_.connected
+                    ? (Session_.meta.mode ? String(Session_.meta.mode) : 'в игре')
+                    : (Replay.state !== 'idle' ? 'реплей' : 'в меню');
+                st.classList.toggle('warn', !Session_.connected &&
+                    Replay.state === 'idle');
+            }
             this.$('sbrec-dot').classList.toggle('on', Session_.connected ||
                 Replay.state === 'playing');
-            this.$('sbrec-clip').textContent = '⏺ КЛИП ' + CFG.preRoll + 'с';
+            const lbl = this.$('sbrec-clip-lbl');
+            if (lbl) lbl.textContent = 'КЛИП ' + CFG.preRoll + 'с';
             this.renderMarks();
             if (ClipStore.items.length !== this._clipCount) {
                 this._clipCount = ClipStore.items.length;
@@ -1915,9 +2194,9 @@
                 `<span class="tm">${fmtTime(c.t)}</span>` +
                 `<span class="nm">${this.esc(c.title)}</span>` +
                 `<span class="tm">${fmtBytes(c.size)}</span>` +
-                `<button data-act="play" title="воспроизвести">▶</button>` +
-                `<button data-act="save" title="сохранить">💾</button>` +
-                `<button data-act="del" title="удалить">×</button>` +
+                `<button data-act="play" title="проиграть этот клип">▶</button>` +
+                `<button data-act="save" title="скачать файл">💾</button>` +
+                `<button data-act="del" title="убрать из списка">×</button>` +
                 `</div>`).join('');
             box.querySelectorAll('.clip').forEach((row) => {
                 const id = row.dataset.id;
@@ -1942,18 +2221,22 @@
         renderMarks() {
             const box = this.el.querySelector('#sbrec-marks');
             if (!box) return;
+            const cnt = this.el.querySelector('#sbrec-markn');
+            if (cnt) cnt.textContent = Session_.marks.length;
             const marks = Session_.marks.slice(-40).reverse();
             const sig = marks.length + ':' + (marks[0] ? marks[0].t + marks[0].label : '');
             if (sig === this._markSig) return;
             this._markSig = sig;
             box.innerHTML = marks.map((m) =>
                 `<div class="mk" data-t="${m.t}"><i>${fmtTime(m.t)}</i>` +
-                `<span>${m.icon} ${this.esc(m.label)}</span></div>`).join('');
+                `<em class="k ${this.esc(m.kind || 'mark')}"></em>` +
+                `<span>${this.esc(m.label)}</span></div>`).join('');
             box.querySelectorAll('.mk').forEach((n) => {
                 n.onclick = () => {
                     const t = Number(n.dataset.t) / 1000;
                     if (Replay.state === 'idle') {
-                        this.notice('Момент t=' + fmtTime(Number(n.dataset.t)));
+                        this.notice('Момент на ' + fmtTime(Number(n.dataset.t)) +
+                            ' — включи реплей, чтобы перейти к нему');
                     } else {
                         Replay.seek(t);
                     }
@@ -1975,7 +2258,7 @@
                 seek.value = String(Math.round(p * 1000));
             }
             this.$('sbrec-rp-time').textContent =
-                fmtTime(Math.min(pos, dur)) + ' / ' + fmtTime(dur);
+                fmtClock(Math.min(pos, dur)) + ' / ' + fmtClock(dur);
         },
 
         setReplayUI() {
@@ -1985,13 +2268,13 @@
             const active = Replay.state !== 'idle';
             rp.classList.toggle('show', active);
             const names = {
-                armed: 'ждём сокет', 'waiting-join': 'ждём join',
-                ff: 'перемотка', playing: '▶ идёт', paused: '⏸ пауза',
+                armed: 'ждём сокет', 'waiting-join': 'ждём вход',
+                ff: 'перемотка', playing: 'идёт', paused: 'пауза',
                 done: 'готово', idle: '—',
             };
             this.$('sbrec-rp-state').textContent = names[Replay.state] || Replay.state;
-            this.$('sbrec-rp-pause').textContent =
-                Replay.state === 'paused' ? '▶' : '⏸';
+            this.$('sbrec-rp-pause').innerHTML =
+                icon(Replay.state === 'paused' ? 'play' : 'pause');
             this.$('sbrec-rp-speed').textContent = Replay.speed + '×';
             if (Replay.info) {
                 this.setReplayProgress(Replay.state === 'ff'
@@ -2072,8 +2355,8 @@
         setupKeys();
         setupInputCapture();
         setupOfflineLobby();
-        UI.init();
         const firstRun = localStorage.getItem('sbrec_uiVisible') === null;
+        UI.init();
         UI.setVisible(firstRun ? true : store.load('uiVisible', false));
         if (firstRun) UI.notice('Первый запуск: запись уже идёт. Shift+R — панель, Shift+C — клип');
 
@@ -2125,6 +2408,7 @@
         importFromText,
         importFile,
         save: (o) => Saver.save(o),
+        ui: UI,
         version: VERSION,
     };
 })();
